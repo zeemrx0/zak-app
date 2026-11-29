@@ -13,7 +13,7 @@ use zak_desktop_lib::tools;
 /// The sibling kit checkout when present, else the installed script.
 fn find_script() -> Option<PathBuf> {
     let sibling = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../z-agent-kit/agents/tiers/general/skills/z-delegation/scripts/z-delegate.cjs");
+        .join("../../../z-agent-kit/kits/delegation/agents/skills/z-delegation/scripts/z-delegate.cjs");
     if sibling.is_file() {
         return Some(sibling);
     }
@@ -61,14 +61,17 @@ fn state_preview_and_save_statuses() {
     let chain = preview["chains"]["kept"]["chain"].as_array().expect("ordered chain");
     assert_eq!(chain[0]["model"], "anthropic/claude-sonnet-5-5");
     assert_eq!(chain[1]["model"], "openai-codex/gpt-6-luna");
-    assert_eq!(preview["chains"]["kept"]["effort"], "medium");
+    // Each chain entry carries its own effort; a row-level thinking is the default for every entry.
+    assert!(chain.iter().all(|entry| entry["effort"] == "medium"), "{chain:?}");
     assert!(server.preview(&json!("not an object")).is_err());
 
     let edit = json!({"added": {"model": ["anthropic/claude-haiku-5-5"], "thinking": "low"}});
     let ok = server.save(&edit, Some(&hash)).expect("save");
     assert_eq!(ok.status, 200, "{:?}", ok.body);
     let saved: serde_json::Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
-    assert_eq!(saved["models"]["aliases"]["added"]["thinking"], "low");
+    // Save moves an alias-level thinking onto each model entry.
+    assert_eq!(saved["models"]["aliases"]["added"]["model"][0]["thinking"], "low");
+    assert!(saved["models"]["aliases"]["added"].get("thinking").is_none());
 
     let stale = server.save(&edit, Some(&hash)).expect("save");
     assert_eq!(stale.status, 409);

@@ -2,9 +2,9 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { linkFlags, closure, requiredBy, nodeState, toggleNode, itemDelta, followSummary, buildTree, sameSet } = require("../ui/install-tree.js");
+const { jobRequest, buildSourceTree, itemKey, splitKey, linkFlags, closure, requiredBy, nodeState, toggleNode, itemDelta, followSummary, buildTree, sameSet } = require("../ui/install-tree.js");
 
-const item = (tier, category, label, requires = []) => ({ id: `${tier}/${category}/${label}`, tier, category, label, requires });
+const item = (kit, category, label, requires = []) => ({ id: `${kit}/${category}/${label}`, kit, category, label, requires });
 const ids = (...labels) => labels.map((l) => `general/skills/${l}`);
 
 // chain: a -> b -> c. diamond: top -> left, right; left -> base; right -> base.
@@ -45,9 +45,9 @@ test("requiredBy ignores requirers that are not checked", () => {
   assert.equal(map.has("general/skills/right"), false);
 });
 
-// The real unity tier: the core rule and the asset conventions rule require each other, and a skill shares a label
+// The real unity kit: the core rule and the asset conventions rule require each other, and a skill shares a label
 // with a rule. The luna pair has the same shape.
-const unity = (category, label, requires = []) => ({ id: `unity/${category}/${label}`, tier: "unity", category, label, requires });
+const unity = (category, label, requires = []) => ({ id: `unity/${category}/${label}`, kit: "unity", category, label, requires });
 const UNITY = [
   unity("rules", "z-unity-core.md", ["unity/rules/z-unity-asset-conventions.md", "unity/skills/z-unity-asset-conventions"]),
   unity("rules", "z-unity-asset-conventions.md", ["unity/rules/z-unity-core.md"]),
@@ -70,18 +70,18 @@ test("requiredBy lists one label per requirer", () => {
   assert.deepEqual(labels, [...new Set(labels)]);
 });
 
-test("unchecking the unity tier clears a cycle that was checked through one rule", () => {
+test("unchecking the unity kit clears a cycle that was checked through one rule", () => {
   const explicit = new Set([CORE]);
   const checked = closure(explicit, UNITY);
   assert.equal(checked.size, 3, "core, asset rule and asset skill; the review skill stays off");
   const all = toggleNode(explicit, UNITY_IDS, checked);
-  assert.equal(closure(all, UNITY).size, 4, "a partly checked tier checks everything first");
+  assert.equal(closure(all, UNITY).size, 4, "a partly checked kit checks everything first");
   const next = toggleNode(all, UNITY_IDS, closure(all, UNITY));
   assert.equal(next.size, 0);
   assert.equal(closure(next, UNITY).size, 0, "nothing from unity remains");
 });
 
-test("unchecking the unity tier clears an install whose items are all explicit", () => {
+test("unchecking the unity kit clears an install whose items are all explicit", () => {
   const explicit = new Set(UNITY_IDS);
   const checked = closure(explicit, UNITY);
   const next = toggleNode(explicit, UNITY_IDS, checked);
@@ -148,56 +148,146 @@ test("sameSet compares members", () => {
   assert.equal(sameSet(new Set(["a"]), new Set(["a", "b"])), false);
 });
 
-test("buildTree groups tiers, orders kinds and leaves empty kinds out", () => {
+const KITS = [
+  { id: "unity", name: "Unity", description: "Unity workflows" },
+  { id: "general", name: "General", description: "General guidance" },
+  { id: "luna", name: "Luna", description: "Luna playables" },
+];
+
+test("buildTree groups kits, uses kit names, orders kinds and leaves empty kinds out", () => {
   const items = [
     item("unity", "agents", "z-u-agent"),
     item("general", "skills", "z-b"),
     item("general", "rules", "z-r"),
     item("general", "skills", "z-a"),
   ];
-  const tree = buildTree(items, ["unity", "general", "luna"]);
-  assert.deepEqual(tree.map((t) => t.tier), ["unity", "general"], "luna has no items");
+  const tree = buildTree(items, KITS, "s");
+  assert.deepEqual(tree.map((k) => k.kit), ["unity", "general"], "luna has no items");
+  assert.deepEqual(tree.map((k) => k.name), ["Unity", "General"]);
   const general = tree[1];
+  assert.equal(general.description, "General guidance");
   assert.deepEqual(general.kinds.map((k) => k.name), ["Rules", "Skills"]);
   assert.deepEqual(general.kinds[1].items.map((i) => i.label), ["z-a", "z-b"]);
   assert.equal(general.ids.length, 3);
-  assert.equal(general.key, "tier:general");
-  assert.equal(general.kinds[0].key, "kind:general/rules");
+  assert.equal(general.key, "kit:s:general");
+  assert.equal(general.kinds[0].key, "kind:s:general/rules");
+  assert.equal(general.ids[0], "s:general/skills/z-b", "item keys carry the source");
+  assert.equal(general.kinds[1].items[0].rawId, "general/skills/z-a");
 });
 
-test("buildTree adds a tier that the tier list omits", () => {
-  const tree = buildTree([item("extra", "skills", "z-x")], ["general"]);
-  assert.deepEqual(tree.map((t) => t.tier), ["extra"]);
+test("buildTree adds a kit that the kit list omits", () => {
+  const tree = buildTree([item("extra", "skills", "z-x")], [{ id: "general", name: "General", description: "" }], "s");
+  assert.deepEqual(tree.map((k) => k.kit), ["extra"]);
+  assert.equal(tree[0].name, "extra");
+});
+
+const inventorySource = (name, kits, items, extra = {}) => ({
+  name,
+  path: `/kits/${name}`,
+  schema: 2,
+  source: { name, version: "1.0.0" },
+  kits,
+  items,
+  ...extra,
+});
+const GENERAL_KIT = { id: "general", name: "General", description: "General guidance" };
+
+test("buildSourceTree groups Source > Kit > Kind > Item for two sources that share a kit ID", () => {
+  const a = inventorySource("z-agent-kit", [GENERAL_KIT], [item("general", "skills", "z-ste"), item("general", "rules", "z-core")]);
+  const b = inventorySource("team-kit", [{ ...GENERAL_KIT, name: "Team general" }], [item("general", "skills", "z-ste")]);
+  const tree = buildSourceTree([a, b]);
+  assert.deepEqual(tree.map((s) => s.source), ["z-agent-kit", "team-kit"], "inventory order");
+  assert.deepEqual(tree.map((s) => s.key), ["source:z-agent-kit", "source:team-kit"]);
+  assert.equal(tree[0].version, "1.0.0");
+  assert.deepEqual(tree[0].kits.map((k) => k.name), ["General"]);
+  assert.deepEqual(tree[1].kits.map((k) => k.name), ["Team general"]);
+  assert.deepEqual(tree[0].kits[0].kinds.map((k) => k.name), ["Rules", "Skills"]);
+  const sameItem = "general/skills/z-ste";
+  assert.ok(tree[0].ids.includes(itemKey("z-agent-kit", sameItem)));
+  assert.deepEqual(tree[1].ids, [itemKey("team-kit", sameItem)]);
+  const all = tree.flatMap((s) => s.ids);
+  assert.equal(new Set(all).size, all.length, "no key collides across sources");
+  const nodeKeys = tree.flatMap((s) => [s.key, ...s.kits.flatMap((k) => [k.key, ...k.kinds.map((x) => x.key)])]);
+  assert.equal(new Set(nodeKeys).size, nodeKeys.length, "no node key collides across sources");
+});
+
+test("buildSourceTree leaves out a source that could not be read", () => {
+  const ok = inventorySource("z-agent-kit", [GENERAL_KIT], [item("general", "skills", "z-ste")]);
+  const bad = { name: "broken", path: "/kits/broken", error: "not a kit source" };
+  assert.deepEqual(buildSourceTree([bad, ok]).map((s) => s.source), ["z-agent-kit"]);
+  assert.deepEqual(buildSourceTree([bad]), []);
+  assert.deepEqual(buildSourceTree([]), []);
+});
+
+test("itemKey and splitKey round trip an ID that holds slashes and colons", () => {
+  const key = itemKey("team-kit", "general/skills/z-a");
+  assert.deepEqual(splitKey(key), { source: "team-kit", id: "general/skills/z-a" });
+  assert.deepEqual(splitKey(itemKey("s", "a:b")), { source: "s", id: "a:b" });
+});
+
+test("jobRequest builds one request per (host, source) pair and always names the source", () => {
+  const scope = { kind: "project", path: "/work/app" };
+  const jobs = [];
+  for (const host of [{ id: "claude" }, { id: "codex" }]) {
+    for (const source of ["z-agent-kit", "team-kit"]) jobs.push({ host, source, action: "update", select: [`general/skills/z-${source}`] });
+  }
+  const reqs = jobs.map((j) => jobRequest(scope, j, true));
+  assert.equal(reqs.length, 4);
+  assert.deepEqual(reqs.map((r) => `${r.targets.join()}|${r.source}`), ["claude|z-agent-kit", "claude|team-kit", "codex|z-agent-kit", "codex|team-kit"]);
+  assert.deepEqual(reqs[0], {
+    action: "update",
+    targets: ["claude"],
+    source: "z-agent-kit",
+    kits: [],
+    no_kits: [],
+    select: ["general/skills/z-z-agent-kit"],
+    follow: null,
+    no_follow: false,
+    scope,
+    dry_run: true,
+  });
+});
+
+test("jobRequest carries follow, unlink and kits", () => {
+  const scope = { kind: "global" };
+  const host = { id: "codex" };
+  const follow = jobRequest(scope, { host, source: "s", action: "install", follow: "claude", kits: ["general"] }, false);
+  assert.equal(follow.follow, "claude");
+  assert.deepEqual(follow.kits, ["general"]);
+  assert.equal(follow.dry_run, false);
+  const unlink = jobRequest(scope, { host, source: "s", action: "update", noFollow: true }, false);
+  assert.equal(unlink.no_follow, true);
+  assert.equal(unlink.follow, null);
 });
 
 const LIST = ids("a", "b");
 
 test("linkFlags links an installed host with the flag alone", () => {
-  assert.deepEqual(linkFlags({ link: "claude", hostInstalled: true, items: LIST }), { follow: "claude", noFollow: false, select: [], tiers: [] });
+  assert.deepEqual(linkFlags({ link: "claude", hostInstalled: true, items: LIST }), { follow: "claude", noFollow: false, select: [], kits: [] });
 });
 
 test("linkFlags sends the items with the link for a host that is not installed", () => {
-  assert.deepEqual(linkFlags({ link: "claude", hostInstalled: false, items: LIST }), { follow: "claude", noFollow: false, select: LIST, tiers: [] });
+  assert.deepEqual(linkFlags({ link: "claude", hostInstalled: false, items: LIST }), { follow: "claude", noFollow: false, select: LIST, kits: [] });
 });
 
 test("linkFlags unlinks with the flag alone while the source is installed", () => {
-  assert.deepEqual(linkFlags({ unlink: true, sourceInstalled: true, items: LIST }), { follow: null, noFollow: true, select: [], tiers: [] });
+  assert.deepEqual(linkFlags({ unlink: true, sourceInstalled: true, items: LIST }), { follow: null, noFollow: true, select: [], kits: [] });
 });
 
 test("linkFlags sends the current items with an unlink when the source is not installed", () => {
-  assert.deepEqual(linkFlags({ unlink: true, sourceInstalled: false, items: LIST }), { follow: null, noFollow: true, select: LIST, tiers: [] });
+  assert.deepEqual(linkFlags({ unlink: true, sourceInstalled: false, items: LIST }), { follow: null, noFollow: true, select: LIST, kits: [] });
 });
 
 test("linkFlags sends the staged items when nothing is linked", () => {
-  assert.deepEqual(linkFlags({ items: LIST }), { follow: null, noFollow: false, select: LIST, tiers: [] });
+  assert.deepEqual(linkFlags({ items: LIST }), { follow: null, noFollow: false, select: LIST, kits: [] });
 });
 
-test("linkFlags sends the source tiers with the link for a host that is not installed and a tier-only source", () => {
-  const flags = linkFlags({ link: "claude", hostInstalled: false, sourceSaved: false, sourceTiers: ["general", "unity"], items: LIST });
-  assert.deepEqual(flags, { follow: "claude", noFollow: false, select: [], tiers: ["general", "unity"] });
+test("linkFlags sends the source kits with the link for a host that is not installed and a kit-only source", () => {
+  const flags = linkFlags({ link: "claude", hostInstalled: false, sourceSaved: false, sourceKits: ["general", "unity"], items: LIST });
+  assert.deepEqual(flags, { follow: "claude", noFollow: false, select: [], kits: ["general", "unity"] });
 });
 
 test("linkFlags keeps the items for a source that saved its item list", () => {
-  const flags = linkFlags({ link: "claude", hostInstalled: false, sourceSaved: true, sourceTiers: ["general"], items: LIST });
-  assert.deepEqual(flags, { follow: "claude", noFollow: false, select: LIST, tiers: [] });
+  const flags = linkFlags({ link: "claude", hostInstalled: false, sourceSaved: true, sourceKits: ["general"], items: LIST });
+  assert.deepEqual(flags, { follow: "claude", noFollow: false, select: LIST, kits: [] });
 });

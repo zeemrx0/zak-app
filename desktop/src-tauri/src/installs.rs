@@ -1,6 +1,7 @@
-//! Read-only view of what the kit installed (`zak-lock.json` per host) and the remembered project list.
+//! Read-only view of what the kit installed (`zak-lock-<source>.json` per host and source) and the remembered
+//! project list.
 //!
-//! The app never writes lock files. It only reads them to show version and tiers.
+//! The app never writes lock files. It only reads them to show version and kits.
 
 use crate::tools;
 use serde::Serialize;
@@ -8,24 +9,28 @@ use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const LOCK_FILE: &str = "zak-lock.json";
+const LOCK_VERSION: i64 = 3;
+/// Lock files of the older single-source and tier-based installs. zak 0.5.x removes them.
+const LEGACY_LOCKS: &[&str] = &["zak-lock.json", "z-lock.json", "z-global-lock.json"];
 
-/// What one lock file says about one host.
+/// What one lock file says about one host and one source.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Lock {
+    pub source: String,
     pub kit_version: String,
-    pub tiers: Vec<String>,
-    /// The lock records an explicit item list. A lock without one records tiers only.
+    pub kits: Vec<String>,
+    /// The lock records an explicit item list. A lock without one records kits only.
     pub saved: bool,
     /// The host this lock copies, when it is linked.
     pub follows: Option<String>,
     pub lock_path: String,
 }
 
+/// Locks of each host, one per source, ordered by source name.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Hosts {
-    pub claude: Option<Lock>,
-    pub codex: Option<Lock>,
+    pub claude: Vec<Lock>,
+    pub codex: Vec<Lock>,
 }
 
 /// One place the kit can be installed: the global config roots (`path` is `None`) or a project.
@@ -35,6 +40,8 @@ pub struct Location {
     pub hosts: Hosts,
     /// Set when a lock file exists but cannot be read or has the wrong shape.
     pub error: Option<String>,
+    /// A lock of an older, tier-based zak is present. The new zak cannot manage it.
+    pub legacy: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -52,51 +59,87 @@ pub struct Added {
     pub projects: Vec<String>,
 }
 
-/// Global lock paths: `(claude, codex)`. `claude_dir` / `codex_dir` are the `CLAUDE_CONFIG_DIR` / `CODEX_HOME`
+/// Global host folders: `(claude, codex)`. `claude_dir` / `codex_dir` are the `CLAUDE_CONFIG_DIR` / `CODEX_HOME`
 /// values when set and non-empty.
-pub fn global_lock_paths(home: &Path, claude_dir: Option<&Path>, codex_dir: Option<&Path>) -> (PathBuf, PathBuf) {
-    let claude = claude_dir.map(Path::to_path_buf).unwrap_or_else(|| home.join(".claude"));
-    let codex = codex_dir.map(Path::to_path_buf).unwrap_or_else(|| home.join(".codex"));
-    (claude.join(LOCK_FILE), codex.join(LOCK_FILE))
+pub fn global_dirs(home: &Path, claude_dir: Option<&Path>, codex_dir: Option<&Path>) -> (PathBuf, PathBuf) {
+    (
+        claude_dir.map(Path::to_path_buf).unwrap_or_else(|| home.join(".claude")),
+        codex_dir.map(Path::to_path_buf).unwrap_or_else(|| home.join(".codex")),
+    )
 }
 
-/// Project lock paths: `(claude, codex)`.
-pub fn project_lock_paths(project: &Path) -> (PathBuf, PathBuf) {
-    (project.join(".claude").join(LOCK_FILE), project.join(".codex").join(LOCK_FILE))
+/// Project host folders: `(claude, codex)`.
+pub fn project_dirs(project: &Path) -> (PathBuf, PathBuf) {
+    (project.join(".claude"), project.join(".codex"))
 }
 
-/// Reads one lock. `Ok(None)` when the file does not exist, `Err` when it cannot be used.
-pub fn read_lock(path: &Path) -> Result<Option<Lock>, String> {
-    let text = match fs::read_to_string(path) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
-    };
+/// `zak-lock-<source>.json` with a valid source name: the source, else `None`.
+fn source_of_lock_name(name: &str) -> Option<&str> {
+    let source = name.strip_prefix("zak-lock-")?.strip_suffix(".json")?;
+    let valid = source.starts_with(|c: char| c.is_ascii_lowercase()) && source.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-');
+    valid.then_some(source)
+}
+
+/// Reads one lock. `source` is the name the file name carries; the lock must agree.
+pub fn read_lock(path: &Path, source: &str) -> Result<Lock, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let json: Value = serde_json::from_str(&text).map_err(|e| format!("{} is not valid JSON: {e}", path.display()))?;
+    if json.get("lockVersion").and_then(Value::as_i64) != Some(LOCK_VERSION) {
+        return Err(format!("{}: lockVersion must be {LOCK_VERSION}", path.display()));
+    }
+    if json.get("source").and_then(Value::as_str) != Some(source) {
+        return Err(format!("{}: source must be {source}", path.display()));
+    }
     let kit_version = json
         .get("kitVersion")
         .and_then(Value::as_str)
         .ok_or_else(|| format!("{}: kitVersion must be a string", path.display()))?;
-    let tiers = json
-        .get("tiers")
+    let kits = json
+        .get("kits")
         .and_then(Value::as_array)
         .and_then(|a| a.iter().map(|t| t.as_str().map(str::to_string)).collect::<Option<Vec<_>>>())
-        .ok_or_else(|| format!("{}: tiers must be an array of strings", path.display()))?;
+        .ok_or_else(|| format!("{}: kits must be an array of strings", path.display()))?;
     let saved = json.get("selectedResources").is_some_and(|v| !v.is_null());
     let follows = json.get("follows").and_then(Value::as_str).map(str::to_string);
-    Ok(Some(Lock { kit_version: kit_version.to_string(), tiers, saved, follows, lock_path: path.to_string_lossy().into_owned() }))
+    Ok(Lock { source: source.to_string(), kit_version: kit_version.to_string(), kits, saved, follows, lock_path: path.to_string_lossy().into_owned() })
 }
 
-/// Builds a location from its two lock paths. Both locks are tried so one bad file does not hide the other.
-pub fn location(path: Option<String>, claude: &Path, codex: &Path) -> Location {
-    let mut loc = Location { path, ..Location::default() };
-    let mut errors = Vec::new();
-    for (slot, lock_path) in [(&mut loc.hosts.claude, claude), (&mut loc.hosts.codex, codex)] {
-        match read_lock(lock_path) {
-            Ok(lock) => *slot = lock,
+/// Every source lock in one host folder, ordered by file name. A missing folder holds none. Bad locks add to
+/// `errors` and do not hide the good ones.
+pub fn read_host_locks(dir: &Path, errors: &mut Vec<String>) -> Vec<Lock> {
+    let entries = match fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Vec::new(),
+        Err(e) => {
+            errors.push(format!("cannot read {}: {e}", dir.display()));
+            return Vec::new();
+        }
+    };
+    let mut files: Vec<(String, PathBuf)> = entries
+        .filter_map(Result::ok)
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            source_of_lock_name(&name).map(|s| (s.to_string(), e.path()))
+        })
+        .collect();
+    files.sort();
+    let mut locks = Vec::new();
+    for (source, path) in files {
+        match read_lock(&path, &source) {
+            Ok(lock) => locks.push(lock),
             Err(e) => errors.push(e),
         }
     }
+    locks
+}
+
+/// Builds a location from its two host folders. Both are read so one bad file does not hide the others.
+pub fn location(path: Option<String>, claude: &Path, codex: &Path) -> Location {
+    let mut loc = Location { path, ..Location::default() };
+    let mut errors = Vec::new();
+    loc.hosts.claude = read_host_locks(claude, &mut errors);
+    loc.hosts.codex = read_host_locks(codex, &mut errors);
+    loc.legacy = [claude, codex].iter().any(|dir| LEGACY_LOCKS.iter().any(|name| dir.join(name).is_file()));
     if !errors.is_empty() {
         loc.error = Some(errors.join("; "));
     }
@@ -104,12 +147,12 @@ pub fn location(path: Option<String>, claude: &Path, codex: &Path) -> Location {
 }
 
 pub fn global_location(home: &Path, claude_dir: Option<&Path>, codex_dir: Option<&Path>) -> Location {
-    let (claude, codex) = global_lock_paths(home, claude_dir, codex_dir);
+    let (claude, codex) = global_dirs(home, claude_dir, codex_dir);
     location(None, &claude, &codex)
 }
 
 pub fn project_location(project: &str) -> Location {
-    let (claude, codex) = project_lock_paths(Path::new(project));
+    let (claude, codex) = project_dirs(Path::new(project));
     location(Some(project.to_string()), &claude, &codex)
 }
 
@@ -204,81 +247,127 @@ mod tests {
         dir
     }
 
-    #[test]
-    fn global_paths_default_and_env_roots() {
-        let (c, x) = global_lock_paths(Path::new("/h"), None, None);
-        assert_eq!(c, Path::new("/h/.claude/zak-lock.json"));
-        assert_eq!(x, Path::new("/h/.codex/zak-lock.json"));
-        let (c, x) = global_lock_paths(Path::new("/h"), Some(Path::new("/cc")), Some(Path::new("/cx")));
-        assert_eq!(c, Path::new("/cc/zak-lock.json"));
-        assert_eq!(x, Path::new("/cx/zak-lock.json"));
+    fn lock_json(source: &str, kits: &str, extra: &str) -> String {
+        format!(r#"{{"lockVersion":3,"source":"{source}","kitVersion":"0.9.0","kits":{kits}{extra}}}"#)
     }
 
     #[test]
-    fn project_paths() {
-        let (c, x) = project_lock_paths(Path::new("/p"));
-        assert_eq!(c, Path::new("/p/.claude/zak-lock.json"));
-        assert_eq!(x, Path::new("/p/.codex/zak-lock.json"));
+    fn global_dirs_default_and_env_roots() {
+        let (c, x) = global_dirs(Path::new("/h"), None, None);
+        assert_eq!(c, Path::new("/h/.claude"));
+        assert_eq!(x, Path::new("/h/.codex"));
+        let (c, x) = global_dirs(Path::new("/h"), Some(Path::new("/cc")), Some(Path::new("/cx")));
+        assert_eq!(c, Path::new("/cc"));
+        assert_eq!(x, Path::new("/cx"));
     }
 
     #[test]
-    fn parses_valid_missing_and_bad_locks() {
+    fn project_dirs_are_the_host_folders() {
+        let (c, x) = project_dirs(Path::new("/p"));
+        assert_eq!(c, Path::new("/p/.claude"));
+        assert_eq!(x, Path::new("/p/.codex"));
+    }
+
+    #[test]
+    fn lock_names_carry_a_valid_source() {
+        assert_eq!(source_of_lock_name("zak-lock-z-agent-kit.json"), Some("z-agent-kit"));
+        for bad in ["zak-lock.json", "zak-lock-.json", "zak-lock-Team.json", "zak-lock-1a.json", "zak-lock-a.json.bak", "z-lock.json"] {
+            assert_eq!(source_of_lock_name(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn parses_valid_and_bad_locks() {
         let dir = scratch("locks");
-        let ok = dir.join("ok.json");
-        fs::write(&ok, r#"{"kitVersion":"0.7.0","tiers":["general","unity"],"extra":1}"#).unwrap();
-        let lock = read_lock(&ok).unwrap().unwrap();
-        assert_eq!(lock.kit_version, "0.7.0");
-        assert_eq!(lock.tiers, ["general", "unity"]);
+        let ok = dir.join("zak-lock-a.json");
+        fs::write(&ok, lock_json("a", r#"["general","unity"]"#, r#","extra":1"#)).unwrap();
+        let lock = read_lock(&ok, "a").unwrap();
+        assert_eq!(lock.source, "a");
+        assert_eq!(lock.kit_version, "0.9.0");
+        assert_eq!(lock.kits, ["general", "unity"]);
         assert_eq!(lock.lock_path, ok.to_string_lossy());
-        assert!(!lock.saved, "a tiers-only lock has no saved items");
+        assert!(!lock.saved, "a kits-only lock has no saved items");
         assert_eq!(lock.follows, None);
 
-        let saved = dir.join("saved.json");
-        fs::write(&saved, r#"{"kitVersion":"1","tiers":["general"],"selectedResources":["general/skills/z-a"],"follows":"claude"}"#).unwrap();
-        let lock = read_lock(&saved).unwrap().unwrap();
+        let saved = dir.join("zak-lock-b.json");
+        fs::write(&saved, lock_json("b", r#"["general"]"#, r#","selectedResources":["general/skills/z-a"],"follows":"claude""#)).unwrap();
+        let lock = read_lock(&saved, "b").unwrap();
         assert!(lock.saved);
         assert_eq!(lock.follows.as_deref(), Some("claude"));
 
-        assert_eq!(read_lock(&dir.join("missing.json")).unwrap(), None);
-
         for (name, text) in [
-            ("junk", "{not json"),
-            ("version", r#"{"kitVersion":7,"tiers":[]}"#),
-            ("tiers", r#"{"kitVersion":"1","tiers":"general"}"#),
-            ("tier-item", r#"{"kitVersion":"1","tiers":["a",2]}"#),
-            ("empty", "{}"),
+            ("junk", "{not json".to_string()),
+            ("old-version", r#"{"lockVersion":2,"source":"x","kitVersion":"1","kits":[]}"#.to_string()),
+            ("other-source", lock_json("other", "[]", "")),
+            ("version", r#"{"lockVersion":3,"source":"x","kitVersion":7,"kits":[]}"#.to_string()),
+            ("kits", r#"{"lockVersion":3,"source":"x","kitVersion":"1","kits":"general"}"#.to_string()),
+            ("kit-item", r#"{"lockVersion":3,"source":"x","kitVersion":"1","kits":["a",2]}"#.to_string()),
+            ("empty", "{}".to_string()),
         ] {
             let p = dir.join(format!("{name}.json"));
             fs::write(&p, text).unwrap();
-            assert!(read_lock(&p).is_err(), "{name} must be an error");
+            assert!(read_lock(&p, "x").is_err(), "{name} must be an error");
         }
+        assert!(read_lock(&dir.join("missing.json"), "x").is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn location_keeps_good_host_when_other_is_malformed() {
+    fn host_reads_every_source_lock_in_name_order() {
+        let dir = scratch("multi");
+        fs::write(dir.join("zak-lock-team-kit.json"), lock_json("team-kit", r#"["web"]"#, "")).unwrap();
+        fs::write(dir.join("zak-lock-z-agent-kit.json"), lock_json("z-agent-kit", r#"["general"]"#, "")).unwrap();
+        fs::write(dir.join("settings.json"), "{}").unwrap();
+        let mut errors = Vec::new();
+        let locks = read_host_locks(&dir, &mut errors);
+        assert!(errors.is_empty());
+        assert_eq!(locks.iter().map(|l| l.source.as_str()).collect::<Vec<_>>(), ["team-kit", "z-agent-kit"]);
+        assert!(read_host_locks(&dir.join("absent"), &mut errors).is_empty());
+        assert!(errors.is_empty(), "a missing host folder is not an error");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn location_keeps_good_locks_when_another_is_malformed() {
         let dir = scratch("location");
-        let good = dir.join("good.json");
-        let bad = dir.join("bad.json");
-        fs::write(&good, r#"{"kitVersion":"1.0.0","tiers":["general"]}"#).unwrap();
-        fs::write(&bad, "nope").unwrap();
-        let loc = location(Some("/p".into()), &good, &bad);
-        assert!(loc.hosts.claude.is_some());
-        assert!(loc.hosts.codex.is_none());
+        let (claude, codex) = (dir.join("claude"), dir.join("codex"));
+        fs::create_dir_all(&claude).unwrap();
+        fs::create_dir_all(&codex).unwrap();
+        fs::write(claude.join("zak-lock-a.json"), lock_json("a", r#"["general"]"#, "")).unwrap();
+        fs::write(claude.join("zak-lock-b.json"), "nope").unwrap();
+        let loc = location(Some("/p".into()), &claude, &codex);
+        assert_eq!(loc.hosts.claude.len(), 1);
+        assert!(loc.hosts.codex.is_empty());
         assert!(loc.error.is_some());
+        assert!(!loc.legacy);
         let none = location(None, &dir.join("a"), &dir.join("b"));
         assert_eq!(none, Location::default());
         let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
+    fn legacy_locks_set_the_legacy_flag() {
+        for name in ["zak-lock.json", "z-lock.json", "z-global-lock.json"] {
+            let dir = scratch("legacy");
+            let (claude, codex) = (dir.join("claude"), dir.join("codex"));
+            fs::create_dir_all(&codex).unwrap();
+            fs::write(codex.join(name), "{}").unwrap();
+            let loc = location(None, &claude, &codex);
+            assert!(loc.legacy, "{name}");
+            assert!(loc.error.is_none(), "a legacy lock is not a read error");
+            assert!(loc.hosts.codex.is_empty());
+            let _ = fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
     fn global_location_reads_env_roots() {
         let dir = scratch("global");
-        fs::write(dir.join("zak-lock.json"), r#"{"kitVersion":"2","tiers":[]}"#).unwrap();
+        fs::write(dir.join("zak-lock-a.json"), lock_json("a", "[]", "")).unwrap();
         let loc = global_location(Path::new("/nonexistent-home"), Some(&dir), None);
         assert_eq!(loc.path, None);
-        assert_eq!(loc.hosts.claude.unwrap().kit_version, "2");
-        assert!(loc.hosts.codex.is_none());
+        assert_eq!(loc.hosts.claude[0].kit_version, "0.9.0");
+        assert!(loc.hosts.codex.is_empty());
         let _ = fs::remove_dir_all(&dir);
     }
 

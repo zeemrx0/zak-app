@@ -556,7 +556,7 @@
       ui.state.replaceChildren(
         el("h2", { text: "Agent Models is unavailable" }),
         el("p", { text: setupHint() }),
-        el("p", { class: "muted", text: "Install Node.js and make sure it is on your login-shell PATH. Install the kit's z-delegation skill with “zak kit install --global --tier general”, then try again." }),
+        el("p", { class: "muted", text: "Install Node.js and make sure it is on your login-shell PATH. Install the kit's z-delegation skill with “zak kit install --global --kit delegation”, then try again." }),
         el("p", { class: "muted mono block", text: M.error || "" }),
         el("button", { class: "btn", type: "button", text: "Try Again", on: { click: () => load(false) } })
       );

@@ -36,11 +36,13 @@ pub enum Scope {
 pub struct KitRequest {
     pub action: Action,
     pub targets: Vec<String>,
-    pub tiers: Vec<String>,
-    /// Project scope only: tiers the kit would add by default (general, detected) that must be removed.
+    /// Name of the registered kit source this run belongs to. Always sent, so the CLI never has to guess.
+    pub source: String,
+    pub kits: Vec<String>,
+    /// Project scope only: kits that must be removed from the install.
     #[serde(default)]
-    pub no_tiers: Vec<String>,
-    /// Item IDs (`tier/kind/name`). Install and update only; excludes `tiers` and `no_tiers`.
+    pub no_kits: Vec<String>,
+    /// Item IDs (`kit/kind/name`). Install and update only; excludes `kits` and `no_kits`.
     #[serde(default)]
     pub select: Vec<String>,
     /// Host whose selection this host copies and keeps following. One target, install and update only.
@@ -56,19 +58,24 @@ pub struct KitRequest {
 
 const TARGETS: &[&str] = &["claude", "codex"];
 
-fn valid_tier(t: &str) -> bool {
+fn valid_kit(t: &str) -> bool {
     t.starts_with(|c: char| c.is_ascii_alphanumeric())
         && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+/// A source name as `zak kit source add` derives it: `[a-z][a-z0-9-]*`.
+fn valid_source(name: &str) -> bool {
+    name.starts_with(|c: char| c.is_ascii_lowercase()) && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
 const KINDS: &[&str] = &["skills", "rules", "agents"];
 
-/// `tier/kind/name`: a valid tier, `skills|rules|agents`, and a `z-` name of `[a-z0-9-]` with an optional `.md`.
+/// `kit/kind/name`: a valid kit, `skills|rules|agents`, and a `z-` name of `[a-z0-9-]` with an optional `.md`.
 fn valid_item(id: &str) -> bool {
     let parts: Vec<&str> = id.split('/').collect();
-    let [tier, kind, name] = parts[..] else { return false };
+    let [kit, kind, name] = parts[..] else { return false };
     let stem = name.strip_suffix(".md").unwrap_or(name);
-    valid_tier(tier)
+    valid_kit(kit)
         && KINDS.contains(&kind)
         && stem.starts_with("z-")
         && stem.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
@@ -86,7 +93,7 @@ fn project_path(path: &str) -> Result<&str, String> {
 }
 
 /// Builds the arguments after the `zak` program name. Always non-interactive: explicit targets, `--json`,
-/// and tiers whenever the CLI needs them (global scope).
+/// the source, and kits whenever the CLI needs them (global scope).
 pub fn build_argv(req: &KitRequest) -> Result<Vec<String>, String> {
     if req.targets.is_empty() {
         return Err("select at least one target".into());
@@ -100,11 +107,14 @@ pub fn build_argv(req: &KitRequest) -> Result<Vec<String>, String> {
             targets.push(t);
         }
     }
-    if let Some(bad) = req.tiers.iter().find(|t| !valid_tier(t)) {
-        return Err(format!("invalid tier name: {bad:?}"));
+    if !valid_source(&req.source) {
+        return Err(format!("invalid source name: {:?}", req.source));
     }
-    if let Some(bad) = req.no_tiers.iter().find(|t| !valid_tier(t)) {
-        return Err(format!("invalid tier name: {bad:?}"));
+    if let Some(bad) = req.kits.iter().find(|t| !valid_kit(t)) {
+        return Err(format!("invalid kit name: {bad:?}"));
+    }
+    if let Some(bad) = req.no_kits.iter().find(|t| !valid_kit(t)) {
+        return Err(format!("invalid kit name: {bad:?}"));
     }
     let applies = matches!(req.action, Action::Install | Action::Update);
     if let Some(bad) = req.select.iter().find(|id| !valid_item(id)) {
@@ -114,8 +124,8 @@ pub fn build_argv(req: &KitRequest) -> Result<Vec<String>, String> {
         if !applies {
             return Err("select applies to install and update only".into());
         }
-        if !req.tiers.is_empty() || !req.no_tiers.is_empty() {
-            return Err("select cannot be combined with tiers or no_tiers".into());
+        if !req.kits.is_empty() || !req.no_kits.is_empty() {
+            return Err("select cannot be combined with kits or no_kits".into());
         }
     }
     if req.follow.is_some() || req.no_follow {
@@ -140,11 +150,11 @@ pub fn build_argv(req: &KitRequest) -> Result<Vec<String>, String> {
     let mut argv = vec!["kit".to_string(), req.action.as_str().to_string(), "--target".into(), targets.join(",")];
     match &req.scope {
         Scope::Global => {
-            if req.action == Action::Install && req.tiers.is_empty() && req.select.is_empty() {
-                return Err("global install needs at least one tier or item".into());
+            if req.action == Action::Install && req.kits.is_empty() && req.select.is_empty() {
+                return Err("global install needs at least one kit or item".into());
             }
-            if !req.no_tiers.is_empty() {
-                return Err("global scope takes an exact tier list; no_tiers applies to projects only".into());
+            if !req.no_kits.is_empty() {
+                return Err("global scope takes an exact kit list; no_kits applies to projects only".into());
             }
             argv.push("--global".into());
         }
@@ -152,13 +162,15 @@ pub fn build_argv(req: &KitRequest) -> Result<Vec<String>, String> {
             argv.push(project_path(path)?.to_string());
         }
     }
-    if !req.tiers.is_empty() {
-        argv.push("--tier".into());
-        argv.push(req.tiers.join(","));
+    argv.push("--source".into());
+    argv.push(req.source.clone());
+    if !req.kits.is_empty() {
+        argv.push("--kit".into());
+        argv.push(req.kits.join(","));
     }
-    if !req.no_tiers.is_empty() {
-        argv.push("--no-tier".into());
-        argv.push(req.no_tiers.join(","));
+    if !req.no_kits.is_empty() {
+        argv.push("--no-kit".into());
+        argv.push(req.no_kits.join(","));
     }
     if !req.select.is_empty() {
         argv.push("--select".into());
@@ -219,32 +231,55 @@ pub fn run(req: &KitRequest) -> Result<RunResult, String> {
     run_zak(build_argv(req)?)
 }
 
-/// `zak kit source` with no argument prints `Kit source: <path>` or `Kit source: not set` when stdin is not a TTY.
-pub fn source_get() -> Result<String, String> {
-    let r = run_zak(vec!["kit".into(), "source".into()])?;
-    if r.exit_code == Some(0) {
-        Ok(r.stdout.trim().to_string())
-    } else {
-        Err(error_text(&r))
+/// Registered kit sources as `zak kit source list --json` prints them: `{ schema: 1, sources: [...] }`.
+pub fn sources_list() -> Result<Value, String> {
+    let r = run_zak(vec!["kit".into(), "source".into(), "list".into(), "--json".into()])?;
+    if r.exit_code != Some(0) {
+        return Err(error_text(&r));
     }
+    parse_sources(&r.stdout)
 }
 
-/// `path` is the local kit folder.
-pub fn source_args(path: &str) -> Result<Vec<String>, String> {
+/// Checks the shape of the `kit source list` output before the UI reads it.
+pub fn parse_sources(stdout: &str) -> Result<Value, String> {
+    let v: Value = serde_json::from_str(stdout).map_err(|e| format!("kit source list returned invalid JSON: {e}"))?;
+    if v.get("schema").and_then(Value::as_i64) != Some(1) || !v.get("sources").is_some_and(Value::is_array) {
+        return Err("kit source list returned an unexpected shape".into());
+    }
+    Ok(v)
+}
+
+/// `path` is the local kit source folder.
+pub fn source_add_args(path: &str) -> Result<Vec<String>, String> {
     let path = path.trim();
     if path.is_empty() || path.starts_with('-') {
-        return Err("choose a kit folder".into());
+        return Err("choose a kit source folder".into());
     }
-    Ok(vec!["kit".into(), "source".into(), path.into()])
+    Ok(vec!["kit".into(), "source".into(), "add".into(), path.into()])
 }
 
-pub fn source_set(path: &str) -> Result<String, String> {
-    let r = run_zak(source_args(path)?)?;
+pub fn source_remove_args(name: &str) -> Result<Vec<String>, String> {
+    if !valid_source(name) {
+        return Err(format!("invalid source name: {name:?}"));
+    }
+    Ok(vec!["kit".into(), "source".into(), "remove".into(), name.into()])
+}
+
+fn run_source(argv: Vec<String>) -> Result<String, String> {
+    let r = run_zak(argv)?;
     if r.exit_code == Some(0) {
         Ok(r.stdout.trim().to_string())
     } else {
         Err(error_text(&r))
     }
+}
+
+pub fn source_add(path: &str) -> Result<String, String> {
+    run_source(source_add_args(path)?)
+}
+
+pub fn source_remove(name: &str) -> Result<String, String> {
+    run_source(source_remove_args(name)?)
 }
 
 /// Arguments of `zak kit inventory` for both hosts in one scope.
@@ -256,13 +291,21 @@ pub fn inventory_argv(scope: &Scope) -> Result<Vec<String>, String> {
     Ok(["kit", "inventory", "--target", "claude,codex"].map(String::from).into_iter().chain([place, "--json".into()]).collect())
 }
 
-/// Items, requirements, digest and per-host selection from the local kit source, as the kit prints them.
+/// Per-source kits, items, digest and per-host selection, as the CLI prints them: `{ schema: 2, sources: [...] }`.
 pub fn inventory(scope: &Scope) -> Result<Value, String> {
     let r = run_zak(inventory_argv(scope)?)?;
     if r.exit_code != Some(0) {
         return Err(error_text(&r));
     }
-    serde_json::from_str(&r.stdout).map_err(|e| format!("kit inventory returned invalid JSON: {e}"))
+    parse_inventory(&r.stdout)
+}
+
+pub fn parse_inventory(stdout: &str) -> Result<Value, String> {
+    let v: Value = serde_json::from_str(stdout).map_err(|e| format!("kit inventory returned invalid JSON: {e}"))?;
+    if v.get("schema").and_then(Value::as_i64) != Some(2) || !v.get("sources").is_some_and(Value::is_array) {
+        return Err("kit inventory returned an unexpected shape".into());
+    }
+    Ok(v)
 }
 
 fn error_text(r: &RunResult) -> String {
@@ -282,8 +325,9 @@ mod tests {
         KitRequest {
             action,
             targets: vec!["claude".into(), "codex".into()],
-            tiers: vec!["general".into(), "unity".into()],
-            no_tiers: vec![],
+            source: "z-agent-kit".into(),
+            kits: vec!["general".into(), "unity".into()],
+            no_kits: vec![],
             select: vec![],
             follow: None,
             no_follow: false,
@@ -295,7 +339,7 @@ mod tests {
     #[test]
     fn global_check_argv() {
         let argv = build_argv(&req(Action::Check, Scope::Global)).unwrap();
-        assert_eq!(argv, ["kit", "check", "--target", "claude,codex", "--global", "--tier", "general,unity", "--json"]);
+        assert_eq!(argv, ["kit", "check", "--target", "claude,codex", "--global", "--source", "z-agent-kit", "--kit", "general,unity", "--json"]);
     }
 
     #[test]
@@ -305,7 +349,7 @@ mod tests {
         let argv = build_argv(&r).unwrap();
         assert_eq!(
             argv,
-            ["kit", "install", "--target", "claude,codex", "/work/app", "--tier", "general,unity", "--dry-run", "--json"]
+            ["kit", "install", "--target", "claude,codex", "/work/app", "--source", "z-agent-kit", "--kit", "general,unity", "--dry-run", "--json"]
         );
     }
 
@@ -317,36 +361,36 @@ mod tests {
     }
 
     #[test]
-    fn project_scope_without_tiers_omits_tier_flag() {
+    fn project_scope_without_kits_omits_kit_flag() {
         let mut r = req(Action::Check, Scope::Project("/p".into()));
-        r.tiers.clear();
-        assert!(!build_argv(&r).unwrap().contains(&"--tier".to_string()));
+        r.kits.clear();
+        assert!(!build_argv(&r).unwrap().contains(&"--kit".to_string()));
     }
 
     #[test]
-    fn project_no_tiers_become_no_tier_flag() {
+    fn project_no_kits_keep_no_kit_flag_without_a_kit_list() {
         let mut r = req(Action::Update, Scope::Project("/p".into()));
-        r.no_tiers = vec!["luna".into(), "web".into()];
+        r.no_kits = vec!["luna".into(), "web".into()];
         let argv = build_argv(&r).unwrap();
         assert_eq!(
             argv,
-            ["kit", "update", "--target", "claude,codex", "/p", "--tier", "general,unity", "--no-tier", "luna,web", "--json"]
+            ["kit", "update", "--target", "claude,codex", "/p", "--source", "z-agent-kit", "--kit", "general,unity", "--no-kit", "luna,web", "--json"]
         );
-        r.tiers.clear();
+        r.kits.clear();
         let argv = build_argv(&r).unwrap();
-        assert!(!argv.contains(&"--tier".to_string()));
-        assert!(argv.windows(2).any(|w| w == ["--no-tier", "luna,web"]));
+        assert!(!argv.contains(&"--kit".to_string()));
+        assert!(argv.windows(2).any(|w| w == ["--no-kit", "luna,web"]));
     }
 
     #[test]
-    fn no_tiers_are_validated_and_rejected_for_global() {
+    fn no_kits_are_validated_and_rejected_for_global() {
         let mut r = req(Action::Update, Scope::Project("/p".into()));
-        r.no_tiers = vec!["--force".into()];
+        r.no_kits = vec!["--force".into()];
         assert!(build_argv(&r).is_err());
-        r.no_tiers = vec!["a;b".into()];
+        r.no_kits = vec!["a;b".into()];
         assert!(build_argv(&r).is_err());
         let mut g = req(Action::Update, Scope::Global);
-        g.no_tiers = vec!["luna".into()];
+        g.no_kits = vec!["luna".into()];
         assert!(build_argv(&g).unwrap_err().contains("projects only"));
     }
 
@@ -358,9 +402,9 @@ mod tests {
         r.targets = vec!["claude;rm".into()];
         assert!(build_argv(&r).is_err());
         let mut r = req(Action::Install, Scope::Global);
-        r.tiers.clear();
+        r.kits.clear();
         assert!(build_argv(&r).is_err());
-        r.tiers = vec!["--force".into()];
+        r.kits = vec!["--force".into()];
         assert!(build_argv(&r).is_err());
         assert!(build_argv(&req(Action::Check, Scope::Project("--global".into()))).is_err());
         assert!(build_argv(&req(Action::Check, Scope::Project("  ".into()))).is_err());
@@ -376,22 +420,22 @@ mod tests {
     #[test]
     fn request_deserializes_from_ui_shape() {
         let r: KitRequest = serde_json::from_str(
-            r#"{"action":"update","targets":["claude"],"tiers":["general"],"scope":{"kind":"project","path":"/p"},"dry_run":true}"#,
+            r#"{"action":"update","targets":["claude"],"source":"z-agent-kit","kits":["general"],"scope":{"kind":"project","path":"/p"},"dry_run":true}"#,
         )
         .unwrap();
         assert_eq!(r.scope, Scope::Project("/p".into()));
-        assert!(r.no_tiers.is_empty());
+        assert!(r.no_kits.is_empty());
         let g: KitRequest = serde_json::from_str(
-            r#"{"action":"check","targets":["codex"],"tiers":[],"no_tiers":["x"],"scope":{"kind":"global"},"dry_run":false}"#,
+            r#"{"action":"check","targets":["codex"],"source":"z-agent-kit","kits":[],"no_kits":["x"],"scope":{"kind":"global"},"dry_run":false}"#,
         )
         .unwrap();
         assert_eq!(g.scope, Scope::Global);
-        assert_eq!(g.no_tiers, ["x"]);
+        assert_eq!(g.no_kits, ["x"]);
     }
 
     #[test]
     fn dry_run_is_required() {
-        let missing = serde_json::from_str::<KitRequest>(r#"{"action":"update","targets":["claude"],"tiers":["general"],"scope":{"kind":"global"}}"#);
+        let missing = serde_json::from_str::<KitRequest>(r#"{"action":"update","targets":["claude"],"source":"z-agent-kit","kits":["general"],"scope":{"kind":"global"}}"#);
         assert!(missing.is_err());
     }
 
@@ -404,12 +448,58 @@ mod tests {
     }
 
     #[test]
-    fn source_path() {
-        assert_eq!(source_args("/a b").unwrap(), ["kit", "source", "/a b"]);
-        assert_eq!(source_args("  /kit ").unwrap(), ["kit", "source", "/kit"]);
-        assert!(source_args("").is_err());
-        assert!(source_args("   ").is_err());
-        assert!(source_args("--x").is_err());
+    fn source_add_and_remove_args() {
+        assert_eq!(source_add_args("/a b").unwrap(), ["kit", "source", "add", "/a b"]);
+        assert_eq!(source_add_args("  /kit ").unwrap(), ["kit", "source", "add", "/kit"]);
+        assert!(source_add_args("").is_err());
+        assert!(source_add_args("   ").is_err());
+        assert!(source_add_args("--x").is_err());
+        assert_eq!(source_remove_args("z-agent-kit").unwrap(), ["kit", "source", "remove", "z-agent-kit"]);
+        for bad in ["", "-x", "Z", "a b", "a;b", "1kit", "a_b"] {
+            assert!(source_remove_args(bad).is_err(), "{bad:?} must be rejected");
+        }
+    }
+
+    #[test]
+    fn source_is_required_and_validated() {
+        let mut r = req(Action::Check, Scope::Global);
+        for bad in ["", "--force", "Mixed", "a b", "x;y", "-a"] {
+            r.source = bad.into();
+            assert!(build_argv(&r).unwrap_err().contains("invalid source"), "{bad:?}");
+        }
+        let missing = serde_json::from_str::<KitRequest>(r#"{"action":"check","targets":["claude"],"kits":[],"scope":{"kind":"global"},"dry_run":false}"#);
+        assert!(missing.is_err(), "a request without a source is malformed");
+    }
+
+    #[test]
+    fn each_source_builds_its_own_argv() {
+        let mut a = req(Action::Update, Scope::Global);
+        a.kits.clear();
+        let mut b = a.clone();
+        b.source = "team-kit".into();
+        let (a, b) = (build_argv(&a).unwrap(), build_argv(&b).unwrap());
+        assert_eq!(a, ["kit", "update", "--target", "claude,codex", "--global", "--source", "z-agent-kit", "--json"]);
+        assert_eq!(b, ["kit", "update", "--target", "claude,codex", "--global", "--source", "team-kit", "--json"]);
+    }
+
+    #[test]
+    fn parses_source_list_with_an_invalid_source() {
+        let ok = r#"{"schema":1,"sources":[{"name":"z-agent-kit","path":"/k","version":"0.9.0","kits":[{"id":"general","name":"General","description":"d"}],"error":null},{"name":"gone","path":"/x","version":null,"kits":[],"error":"not a kit source"}]}"#;
+        let v = parse_sources(ok).unwrap();
+        assert_eq!(v["sources"].as_array().unwrap().len(), 2);
+        assert_eq!(v["sources"][1]["error"], "not a kit source");
+        assert!(parse_sources(r#"{"schema":1,"sources":[]}"#).is_ok());
+        assert!(parse_sources(r#"{"schema":2,"sources":[]}"#).is_err());
+        assert!(parse_sources(r#"{"schema":1}"#).is_err());
+        assert!(parse_sources("nope").is_err());
+    }
+
+    #[test]
+    fn inventory_needs_schema_two_and_sources() {
+        assert!(parse_inventory(r#"{"schema":2,"scope":"global","sources":[{"name":"a","path":"/a","error":"bad"}]}"#).is_ok());
+        assert!(parse_inventory(r#"{"schema":1,"items":[]}"#).is_err());
+        assert!(parse_inventory(r#"{"schema":2}"#).is_err());
+        assert!(parse_inventory("").is_err());
     }
 
     const ID_A: &str = "general/skills/z-ste";
@@ -417,7 +507,7 @@ mod tests {
 
     fn selecting(action: Action, scope: Scope, ids: &[&str]) -> KitRequest {
         let mut r = req(action, scope);
-        r.tiers.clear();
+        r.kits.clear();
         r.select = ids.iter().map(|s| s.to_string()).collect();
         r
     }
@@ -427,17 +517,17 @@ mod tests {
         let r = selecting(Action::Update, Scope::Project("/p".into()), &[ID_B, ID_A]);
         assert_eq!(
             build_argv(&r).unwrap(),
-            ["kit", "update", "--target", "claude,codex", "/p", "--select", "unity/rules/z-unity-core.md,general/skills/z-ste", "--json"]
+            ["kit", "update", "--target", "claude,codex", "/p", "--source", "z-agent-kit", "--select", "unity/rules/z-unity-core.md,general/skills/z-ste", "--json"]
         );
     }
 
     #[test]
-    fn select_with_tiers_or_no_tiers_is_rejected() {
+    fn select_with_kits_or_no_kits_is_rejected() {
         let mut r = selecting(Action::Install, Scope::Global, &[ID_A]);
-        r.tiers = vec!["general".into()];
+        r.kits = vec!["general".into()];
         assert!(build_argv(&r).unwrap_err().contains("cannot be combined"));
         let mut r = selecting(Action::Update, Scope::Project("/p".into()), &[ID_A]);
-        r.no_tiers = vec!["luna".into()];
+        r.no_kits = vec!["luna".into()];
         assert!(build_argv(&r).is_err());
     }
 
@@ -473,37 +563,37 @@ mod tests {
     fn follow_argv_and_no_follow_argv() {
         let mut r = req(Action::Install, Scope::Project("/p".into()));
         r.targets = vec!["codex".into()];
-        r.tiers.clear();
+        r.kits.clear();
         r.follow = Some("claude".into());
         assert_eq!(
             build_argv(&r).unwrap(),
-            ["kit", "install", "--target", "codex", "/p", "--follow", "claude", "--json"]
+            ["kit", "install", "--target", "codex", "/p", "--source", "z-agent-kit", "--follow", "claude", "--json"]
         );
         r.follow = None;
         r.no_follow = true;
         r.action = Action::Update;
         assert_eq!(
             build_argv(&r).unwrap(),
-            ["kit", "update", "--target", "codex", "/p", "--no-follow", "--json"]
+            ["kit", "update", "--target", "codex", "/p", "--source", "z-agent-kit", "--no-follow", "--json"]
         );
     }
 
     #[test]
-    fn follow_may_carry_the_source_tiers() {
+    fn follow_may_carry_the_source_kits() {
         let mut r = req(Action::Install, Scope::Global);
         r.targets = vec!["codex".into()];
-        r.tiers = vec!["general".into(), "unity".into()];
+        r.kits = vec!["general".into(), "unity".into()];
         r.follow = Some("claude".into());
         assert_eq!(
             build_argv(&r).unwrap(),
-            ["kit", "install", "--target", "codex", "--global", "--tier", "general,unity", "--follow", "claude", "--json"]
+            ["kit", "install", "--target", "codex", "--global", "--source", "z-agent-kit", "--kit", "general,unity", "--follow", "claude", "--json"]
         );
     }
 
     #[test]
     fn follow_rules() {
         let mut r = req(Action::Update, Scope::Project("/p".into()));
-        r.tiers.clear();
+        r.kits.clear();
         r.follow = Some("claude".into());
         assert!(build_argv(&r).unwrap_err().contains("exactly one target"));
         r.targets = vec!["claude".into()];
@@ -524,17 +614,17 @@ mod tests {
     }
 
     #[test]
-    fn global_scope_tiers_are_required_for_install_only() {
+    fn global_scope_kits_are_required_for_install_only() {
         for action in [Action::Check, Action::Update, Action::Uninstall] {
             let mut r = req(action, Scope::Global);
-            r.tiers.clear();
+            r.kits.clear();
             assert_eq!(
                 build_argv(&r).unwrap(),
-                ["kit", action.as_str(), "--target", "claude,codex", "--global", "--json"]
+                ["kit", action.as_str(), "--target", "claude,codex", "--global", "--source", "z-agent-kit", "--json"]
             );
         }
         let mut r = req(Action::Install, Scope::Global);
-        r.tiers.clear();
+        r.kits.clear();
         assert!(build_argv(&r).is_err());
         assert!(build_argv(&selecting(Action::Install, Scope::Global, &[ID_A])).is_ok());
     }
@@ -542,14 +632,14 @@ mod tests {
     #[test]
     fn request_defaults_for_the_new_fields() {
         let r: KitRequest = serde_json::from_str(
-            r#"{"action":"update","targets":["codex"],"tiers":[],"select":["general/skills/z-ste"],"follow":"claude","scope":{"kind":"global"},"dry_run":false}"#,
+            r#"{"action":"update","targets":["codex"],"source":"z-agent-kit","kits":[],"select":["general/skills/z-ste"],"follow":"claude","scope":{"kind":"global"},"dry_run":false}"#,
         )
         .unwrap();
         assert_eq!(r.select, ["general/skills/z-ste"]);
         assert_eq!(r.follow.as_deref(), Some("claude"));
         assert!(!r.no_follow);
         let old: KitRequest =
-            serde_json::from_str(r#"{"action":"update","targets":["claude"],"tiers":["general"],"scope":{"kind":"global"},"dry_run":true}"#).unwrap();
+            serde_json::from_str(r#"{"action":"update","targets":["claude"],"source":"z-agent-kit","kits":["general"],"scope":{"kind":"global"},"dry_run":true}"#).unwrap();
         assert!(old.select.is_empty() && old.follow.is_none() && !old.no_follow);
     }
 

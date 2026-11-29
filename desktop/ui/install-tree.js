@@ -1,13 +1,13 @@
 "use strict";
 
-// Pure state of the item tree (Tier > Kind > Item). No DOM. Loaded in the browser as `zak.installTree` and
+// Pure state of the item tree (Source > Kit > Kind > Item). No DOM. Loaded in the browser as `zak.installTree` and
 // in Node as a CommonJS module, so the logic has unit tests.
 (function (root, factory) {
   const api = factory();
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.zak.installTree = api;
 })(typeof window !== "undefined" ? window : globalThis, function () {
-  // An item is { id, tier, category, label, requires: [id] }, as `zak kit inventory` prints it.
+  // An item is { id, kit, category, label, requires: [id] }, as `zak kit inventory` prints it.
   const KINDS = [
     ["rules", "Rules"],
     ["skills", "Skills"],
@@ -56,7 +56,7 @@
     return on === ids.length ? "on" : "mixed";
   }
 
-  // The click on a tier or kind node. A fully checked node removes all its IDs from the explicit set, and the
+  // The click on a source, kit or kind node. A fully checked node removes all its IDs from the explicit set, and the
   // closure keeps whatever a checked item outside the node still needs. Any other node adds every unchecked ID.
   function toggleNode(explicit, ids, checked) {
     const next = new Set(explicit);
@@ -81,42 +81,85 @@
     return `Follows ${sourceLabel}. ${checkedCount} of ${total} items.`;
   }
 
-  // Tier > Kind > Item rows for the view. Tiers keep the inventory order, kinds go Rules, Skills, Agents, and empty
-  // kinds are left out. Each node lists the IDs under it.
-  function buildTree(items, tiers) {
-    const order = tiers && tiers.length ? [...tiers] : [];
-    for (const item of items) if (!order.includes(item.tier)) order.push(item.tier);
+  // Two sources can define the same kit and item IDs, so the tree keys an item as `<source>:<id>`. Source names
+  // never hold a colon, so the first colon splits a key.
+  const itemKey = (source, id) => `${source}:${id}`;
+  const splitKey = (key) => {
+    const at = String(key).indexOf(":");
+    return { source: key.slice(0, at), id: key.slice(at + 1) };
+  };
+
+  // Kit > Kind > Item rows of one source. Kits keep the inventory order (`kits` is [{ id, name, description }]),
+  // kinds go Rules, Skills, Agents, and empty kits and kinds are left out. Each node lists the keys under it.
+  // Item objects are copies whose `id` is the key and whose `rawId` is the ID the kit prints.
+  function buildTree(items, kits, source) {
+    const named = new Map((kits || []).map((k) => [k.id, k]));
+    const order = (kits || []).map((k) => k.id);
+    for (const item of items) if (!order.includes(item.kit)) order.push(item.kit);
+    const key = (id) => itemKey(source, id);
     return order
-      .map((tier) => {
-        const own = items.filter((item) => item.tier === tier);
+      .map((kit) => {
+        const own = items.filter((item) => item.kit === kit);
         const extra = [...new Set(own.map((item) => item.category))].filter((c) => !KINDS.some(([k]) => k === c)).sort();
         const kinds = [...KINDS, ...extra.map((c) => [c, c.charAt(0).toUpperCase() + c.slice(1)])]
           .map(([kind, name]) => {
-            const list = own.filter((item) => item.category === kind).sort((a, b) => a.label.localeCompare(b.label));
-            return { key: `kind:${tier}/${kind}`, kind, name, ids: list.map((item) => item.id), items: list };
+            const list = own
+              .filter((item) => item.category === kind)
+              .sort((a, b) => a.label.localeCompare(b.label))
+              .map((item) => ({ ...item, id: key(item.id), rawId: item.id }));
+            return { key: `kind:${source}:${kit}/${kind}`, kind, name, ids: list.map((item) => item.id), items: list };
           })
           .filter((k) => k.ids.length > 0);
-        return { key: `tier:${tier}`, tier, ids: own.map((item) => item.id), kinds };
+        const info = named.get(kit) || {};
+        return { key: `kit:${source}:${kit}`, kit, name: info.name || kit, description: info.description || "", ids: own.map((item) => key(item.id)), kinds };
       })
-      .filter((t) => t.ids.length > 0);
+      .filter((k) => k.ids.length > 0);
+  }
+
+  // Source > Kit > Kind > Item rows for a host card, from `zak kit inventory` `sources`. A source that failed to
+  // read has no items and is left out. Sources keep the inventory order.
+  function buildSourceTree(sources) {
+    return (sources || [])
+      .filter((s) => !s.error)
+      .map((s) => {
+        const kits = buildTree(s.items || [], s.kits, s.name);
+        return { key: `source:${s.name}`, source: s.name, version: s.source ? s.source.version : "", ids: kits.flatMap((k) => k.ids), kits };
+      });
   }
 
   // The link flags of one apply. `items` are the sorted IDs that go with them when they must. A link to an installed
-  // host sends the flag alone, so the kit copies the source lock and a tier-only source leaves no lock-only drift.
-  // A host with no install needs the items, because a first install cannot run without tiers or items. An unlink
+  // host sends the flag alone, so the kit copies the source lock and a kit-only source leaves no lock-only drift.
+  // A host with no install needs the items, because a first install cannot run without kits or items. An unlink
   // sends the flag alone while its source is installed, because the kit then resolves through the source and keeps
-  // inherited tiers. Without the source, the current items go along so the kit never falls back to tier defaults.
-  // A first install that follows a tier-only source (`sourceSaved` false) sends the source's tiers, not items, so the
+  // inherited kits. Without the source, the current items go along so the kit never falls back to defaults.
+  // A first install that follows a kit-only source (`sourceSaved` false) sends the source's kits, not items, so the
   // new lock does not record an item list the source lacks and the next check stays in sync.
-  function linkFlags({ link, unlink, hostInstalled, sourceInstalled, sourceSaved, sourceTiers, items }) {
+  function linkFlags({ link, unlink, hostInstalled, sourceInstalled, sourceSaved, sourceKits, items }) {
     if (link) {
-      if (hostInstalled) return { follow: link, noFollow: false, select: [], tiers: [] };
-      if (sourceSaved === false) return { follow: link, noFollow: false, select: [], tiers: sourceTiers || [] };
-      return { follow: link, noFollow: false, select: items, tiers: [] };
+      if (hostInstalled) return { follow: link, noFollow: false, select: [], kits: [] };
+      if (sourceSaved === false) return { follow: link, noFollow: false, select: [], kits: sourceKits || [] };
+      return { follow: link, noFollow: false, select: items, kits: [] };
     }
-    if (unlink) return { follow: null, noFollow: true, select: sourceInstalled ? [] : items, tiers: [] };
-    return { follow: null, noFollow: false, select: items, tiers: [] };
+    if (unlink) return { follow: null, noFollow: true, select: sourceInstalled ? [] : items, kits: [] };
+    return { follow: null, noFollow: false, select: items, kits: [] };
   }
 
-  return { linkFlags, closure, requiredBy, nodeState, toggleNode, itemDelta, followSummary, buildTree, sameSet };
+  // The `kit_run` request of one (host, source) pair. The CLI takes one source per run, so every job names its
+  // source. `scope` is { kind: "global" } or { kind: "project", path }.
+  function jobRequest(scope, job, dry) {
+    return {
+      action: job.action,
+      targets: [job.host.id],
+      source: job.source,
+      kits: job.kits || [],
+      no_kits: [],
+      select: job.select || [],
+      follow: job.follow || null,
+      no_follow: !!job.noFollow,
+      scope,
+      dry_run: dry,
+    };
+  }
+
+  return { jobRequest, linkFlags, closure, requiredBy, nodeState, toggleNode, itemDelta, followSummary, buildTree, buildSourceTree, itemKey, splitKey, sameSet };
 });

@@ -32,20 +32,26 @@ async fn kit_run(request: kit::KitRequest) -> Result<kit::RunResult, String> {
     blocking(move || kit::run(&request)).await
 }
 
-/// Items, requirements, digest and per-host selection for one scope, from `zak kit inventory`.
+/// Per-source kits, items, digest and per-host selection for one scope, from `zak kit inventory`.
 #[tauri::command]
 async fn kit_inventory(scope: kit::Scope) -> Result<Value, String> {
     blocking(move || kit::inventory(&scope)).await
 }
 
+/// Registered kit sources from `zak kit source list --json`.
 #[tauri::command]
-async fn kit_source_get() -> Result<String, String> {
-    blocking(kit::source_get).await
+async fn kit_sources() -> Result<Value, String> {
+    blocking(kit::sources_list).await
 }
 
 #[tauri::command]
-async fn kit_source_set(path: String) -> Result<String, String> {
-    blocking(move || kit::source_set(&path)).await
+async fn kit_source_add(path: String) -> Result<String, String> {
+    blocking(move || kit::source_add(&path)).await
+}
+
+#[tauri::command]
+async fn kit_source_remove(name: String) -> Result<String, String> {
+    blocking(move || kit::source_remove(&name)).await
 }
 
 /// `<app_data_dir>/projects.json`, creating the directory.
@@ -122,8 +128,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             kit_run,
             kit_inventory,
-            kit_source_get,
-            kit_source_set,
+            kit_sources,
+            kit_source_add,
+            kit_source_remove,
             tool_status,
             cli_install,
             installs,

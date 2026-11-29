@@ -21,7 +21,7 @@ impl Runner {
     /// Finds `node` and the installed `templates.cjs`.
     pub fn discover() -> Result<Runner, String> {
         let node = tools::find_node().ok_or("node not found in your login-shell PATH")?;
-        let script = tools::find_templates().ok_or("templates.cjs not found; install the kit's unity tier")?;
+        let script = tools::find_templates().ok_or("templates.cjs not found; install the unity kit")?;
         Ok(Runner::new(node, script, Vec::new()))
     }
 

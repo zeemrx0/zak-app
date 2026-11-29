@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-kit-sources"
+description = "Enables the kit_sources command without any pre-configured scope."
+commands.allow = ["kit_sources"]
+
+[[permission]]
+identifier = "deny-kit-sources"
+description = "Denies the kit_sources command without any pre-configured scope."
+commands.deny = ["kit_sources"]

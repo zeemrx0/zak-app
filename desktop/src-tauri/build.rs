@@ -1,8 +1,9 @@
 const COMMANDS: &[&str] = &[
     "kit_run",
     "kit_inventory",
-    "kit_source_get",
-    "kit_source_set",
+    "kit_sources",
+    "kit_source_add",
+    "kit_source_remove",
     "tool_status",
     "cli_install",
     "installs",

@@ -1,21 +1,24 @@
 "use strict";
 
-// Kit Source page: show the current local kit folder and let the user set another one.
+// Kit Sources page: the folders zak reads kits from. Lists them, adds a folder and removes a source. All kit
+// logic stays in `zak kit source`; this page shows its JSON and its error messages.
 (function () {
-  const { el, invoke, errText } = zak;
-
-  // `zak kit source` prints "Kit source: <path>" or "Kit source: not set".
-  function parse(text) {
-    const line = String(text || "").split("\n").map((l) => l.trim()).find((l) => /^kit source:/i.test(l)) || String(text || "").trim();
-    const v = line.replace(/^kit source:\s*/i, "");
-    return !v || /^not set$/i.test(v) ? "" : v;
-  }
+  const { el, invoke, errText, plural } = zak;
 
   function render(container) {
     container.replaceChildren();
-    const st = { current: null, path: "", loading: true, error: null, message: null };
+    const st = { sources: null, loading: true, error: null, message: null, busy: false };
     const body = el("div", { class: "page-body" });
-    container.append(el("div", { class: "toolbar", "data-tauri-drag-region": true }, el("div", { class: "titles", "data-tauri-drag-region": true }, el("h1", { text: "Kit Source" }))), body);
+    const addBtn = el("button", { class: "btn primary", type: "button", text: "Add Source…", on: { click: add } });
+    container.append(
+      el(
+        "div",
+        { class: "toolbar", "data-tauri-drag-region": true },
+        el("div", { class: "titles", "data-tauri-drag-region": true }, el("h1", { text: "Kit Sources" }), el("p", { class: "sub", text: "Folders that hold kits, such as a clone of z-agent-kit." })),
+        el("div", { class: "actions" }, addBtn)
+      ),
+      body
+    );
     const live = () => container.isConnected;
 
     async function load() {
@@ -23,74 +26,105 @@
       st.error = null;
       paint();
       try {
-        st.current = parse(String(await invoke("kit_source_get")));
-        st.path = st.current;
+        const list = await invoke("kit_sources");
+        st.sources = Array.isArray(list && list.sources) ? list.sources : [];
       } catch (e) {
-        st.error = errText(e);
+        st.error = errText(e).replace(/^Error: /, "");
       }
       st.loading = false;
       if (live()) paint();
     }
 
-    function apply() {
-      const path = st.path;
+    // The installs pages cache the kit items per location. Drop them so the next open reads the new list.
+    const changed = () => zak.refreshInstalls();
+
+    async function add() {
+      let path;
+      try {
+        path = await zak.pickFolder();
+      } catch (e) {
+        st.message = { kind: "error", text: errText(e) };
+        return paint();
+      }
+      if (!path) return;
       const ctl = zak.sheet({
-        title: "Change the kit source?",
-        content: el("p", {}, `Future kit installs and updates will read from the local folder ${path}. Files already installed stay as they are until you update.`),
-        confirm: { label: "Change Source" },
+        title: "Add this kit source?",
+        subtitle: path,
+        subtitleMono: true,
+        content: el("p", {}, "zak reads kits from this folder. The folder must be a kit source such as a z-agent-kit checkout. If zak rejects it, the sheet shows its message."),
+        confirm: { label: "Add Source" },
         onConfirm: async () => {
-          await invoke("kit_source_set", { path });
+          await invoke("kit_source_add", { path });
         },
       });
       ctl.done.then(async (ok) => {
         if (!ok || !live()) return;
-        st.message = { kind: "ok", text: "Kit source changed." };
+        st.message = { kind: "ok", text: "Kit source added." };
         await load();
+        changed();
       });
     }
 
-    async function choose() {
-      try {
-        const p = await zak.pickFolder();
-        if (p) {
-          st.path = p;
-          st.message = null;
-          paint();
-        }
-      } catch (e) {
-        st.message = { kind: "error", text: errText(e) };
-        paint();
-      }
+    function remove(source) {
+      const ctl = zak.sheet({
+        title: `Remove “${source.name}”?`,
+        subtitle: source.path,
+        subtitleMono: true,
+        content: el("p", {}, "Installed kits stay. zak refuses while kits from this source are installed."),
+        confirm: { label: "Remove Source", danger: true },
+        onConfirm: async () => {
+          await invoke("kit_source_remove", { name: source.name });
+        },
+      });
+      ctl.done.then(async (ok) => {
+        if (!ok || !live()) return;
+        st.message = { kind: "ok", text: `Kit source ${source.name} removed.` };
+        await load();
+        changed();
+      });
+    }
+
+    function row(source) {
+      const kits = source.kits.map((k) => k.name);
+      const status = source.error
+        ? el("td", { class: "bad", text: source.error, title: source.error })
+        : el("td", { class: "muted", text: "Ready" });
+      return el(
+        "tr",
+        {},
+        el("th", { scope: "row", text: source.name }),
+        el("td", { class: "mono", text: source.path, title: source.path }),
+        el("td", { class: "num", text: source.version || "—" }),
+        el("td", { text: kits.length ? kits.join(", ") : "—", title: kits.join(", ") }),
+        status,
+        el("td", {}, el("button", { class: "btn", type: "button", text: "Remove…", "aria-label": `Remove ${source.name}`, on: { click: () => remove(source) } }))
+      );
     }
 
     function paint() {
       body.replaceChildren();
-      if (st.loading) return body.append(el("p", { class: "loading", text: "Reading the kit source…" }));
+      addBtn.disabled = st.loading || !!st.error;
+      if (st.loading) return body.append(el("p", { class: "loading", text: "Reading kit sources…" }));
       if (st.error) {
         return body.append(
-          el("div", { class: "empty" }, el("h2", { text: "Could not read the kit source" }), el("p", { text: st.error }), el("button", { class: "btn", type: "button", text: "Try Again", on: { click: load } }))
+          el("div", { class: "empty" }, el("h2", { text: "Could not read the kit sources" }), el("p", { text: st.error }), el("button", { class: "btn", type: "button", text: "Try Again", on: { click: load } }))
         );
       }
-      const current = st.current ? el("span", { class: "form-value mono", text: st.current }) : el("span", { class: "form-value", text: "Not set" });
-      const path = el("input", { class: "field mono", type: "text", readOnly: true, value: "", placeholder: "No folder chosen", "aria-label": "Local kit folder" });
-      path.value = st.path;
-      const unchanged = st.path === st.current;
-      const applyBtn = el("button", { class: "btn primary", type: "button", text: "Apply…", disabled: !st.path || unchanged, on: { click: apply } });
+      if (st.message) body.append(zak.banner(st.message.kind, st.message.text));
+      if (!st.sources.length) {
+        return body.append(
+          el("div", { class: "empty" }, el("h2", { text: "No kit sources yet" }), el("p", { text: "Add the folder where you cloned a kit source, for example z-agent-kit." }), el("button", { class: "btn primary", type: "button", text: "Add Source…", on: { click: add } }))
+        );
+      }
+      const head = el("tr", {}, ...["Name", "Folder", "Version", "Kits", "Status", ""].map((t) => el("th", { scope: "col", text: t })));
       body.append(
-        el(
-          "div",
-          { class: "group form" },
-          el("div", { class: "form-row" }, el("span", { class: "form-label", text: "Current source" }), current),
-          el("div", { class: "form-row" }, el("span", { class: "form-label", text: "Folder" }), el("div", { class: "inline grow" }, path, el("button", { class: "btn", type: "button", text: "Choose…", on: { click: choose } }))),
-          el("div", { class: "group-foot end" }, applyBtn)
-        ),
-        el("p", { class: "help", text: st.path ? "The folder must be a z-agent-kit checkout. If the CLI rejects it, the sheet shows its message." : "Choose the folder where you cloned z-agent-kit." })
+        el("div", { class: "group" }, el("table", { class: "table sources-table" }, el("thead", {}, head), el("tbody", {}, ...st.sources.map(row)))),
+        el("p", { class: "help", text: `${plural(st.sources.length, "source")}. A source that zak cannot read stays listed with its error until you remove it.` })
       );
-      if (st.message) body.insertBefore(zak.banner(st.message.kind, st.message.text), body.lastChild);
     }
 
     load();
   }
 
-  zak.pages.source = { render };
+  zak.pages.sources = { render };
 })();

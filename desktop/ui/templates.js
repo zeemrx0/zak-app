@@ -104,7 +104,7 @@
 
   // ---- loading ----
   function setupHint() {
-    return "Install Node.js and make sure it is on your login-shell PATH. Install the kit's unity tier for Claude Code or Codex with “zak kit install --global --tier unity”, then try again.";
+    return "Install Node.js and make sure it is on your login-shell PATH. Install the unity kit for Claude Code or Codex with “zak kit install --global --kit unity”, then try again.";
   }
 
   async function loadList() {

@@ -1,6 +1,6 @@
 "use strict";
 
-// DOM for one host card's item tree, link row and follower summary. All text goes through zak.el, so it is
+// DOM for one host card's item tree (Source > Kit > Kind > Item), link row and follower summary. All text goes through zak.el, so it is
 // set with textContent. Rows are rebuilt on every paint; `data-focus` keys let the page restore keyboard focus.
 (function () {
   const { el, icon } = zak;
@@ -64,13 +64,14 @@
   // The read-only line that replaces the tree while a host follows another.
   const summary = (text) => el("p", { class: "follow-summary", text });
 
-  // ctx: { hostId, hostLabel, tree, checked, locked (Map id -> labels), changed (id => bool), expanded (Set),
-  //        disabled, reason, onItem(id, on), onNode(ids, state), onExpand(key) }
+  // ctx: { hostId, hostLabel, tree (from buildSourceTree), showSources, checked (Set of `<source>:<id>` keys),
+  //        locked (Map key -> labels), changed (key => bool), expanded (Set), disabled, reason, onItem(key, on),
+  //        onNode(ids), onExpand(key) }. Source rows only show when more than one source is registered.
   function tree(ctx) {
     const { hostId, hostLabel, checked, locked, expanded } = ctx;
     const root = el("div", { class: "tree", role: "group", "aria-label": `Items on ${hostLabel}` });
     const countOf = (ids) => ids.filter((id) => checked.has(id)).length;
-    const nodeRow = (node, depth, name, label) => {
+    const nodeRow = (node, depth, name, label, note) => {
       const state = T.nodeState(node.ids, checked);
       const open = expanded.has(node.key);
       return el(
@@ -89,45 +90,56 @@
             title: ctx.reason || "",
             onChange: () => ctx.onNode(node.ids),
           }),
-          el("span", { class: "tree-name", text: name })
+          el("span", { class: "tree-name", text: name }),
+          note ? el("span", { class: "muted tree-note", text: note, title: note }) : null
         ),
         el("span", { class: "muted num tree-count", text: `${countOf(node.ids)} of ${node.ids.length}` })
       );
     };
-    for (const tier of ctx.tree) {
-      root.append(nodeRow(tier, 0, tier.tier, `${tier.tier} on ${hostLabel}`));
-      if (!expanded.has(tier.key)) continue;
-      for (const kind of tier.kinds) {
-        root.append(nodeRow(kind, 1, kind.name, `${kind.name} in ${tier.tier} on ${hostLabel}`));
-        if (!expanded.has(kind.key)) continue;
-        for (const item of kind.items) {
-          const requirers = locked.get(item.id);
-          const isLocked = !!requirers && requirers.length > 0;
-          const list = isLocked ? requirers.join(", ") : "";
-          root.append(
-            el(
-              "div",
-              { class: "tree-row item depth-2" + (isLocked ? " locked" : "") },
-              el("span", { class: "mark", hidden: !ctx.changed(item.id), title: "Not applied yet" }),
+    const base = ctx.showSources ? 1 : 0;
+    const addKits = (source) => {
+      for (const kit of source.kits) {
+        root.append(nodeRow(kit, base, kit.name, `${kit.name} from ${source.source} on ${hostLabel}`, kit.description));
+        if (!expanded.has(kit.key)) continue;
+        for (const kind of kit.kinds) {
+          root.append(nodeRow(kind, base + 1, kind.name, `${kind.name} in ${kit.name} from ${source.source} on ${hostLabel}`));
+          if (!expanded.has(kind.key)) continue;
+          for (const item of kind.items) {
+            const requirers = locked.get(item.id);
+            const isLocked = !!requirers && requirers.length > 0;
+            const list = isLocked ? requirers.join(", ") : "";
+            root.append(
               el(
-                "label",
-                { class: "tree-label", title: isLocked ? `Required by ${list}` : "" },
-                checkbox({
-                  hostId,
-                  key: item.id,
-                  label: `${item.label} on ${hostLabel}`,
-                  state: checked.has(item.id) ? "on" : "off",
-                  disabled: ctx.disabled || isLocked,
-                  title: isLocked ? `Required by ${list}` : ctx.reason || "",
-                  onChange: (on) => ctx.onItem(item.id, on),
-                }),
-                el("span", { class: "tree-name", text: item.label })
-              ),
-              isLocked ? el("span", { class: "muted tree-required", text: `required by ${list}`, title: `Required by ${list}` }) : null
-            )
-          );
+                "div",
+                { class: `tree-row item depth-${base + 2}` + (isLocked ? " locked" : "") },
+                el("span", { class: "mark", hidden: !ctx.changed(item.id), title: "Not applied yet" }),
+                el(
+                  "label",
+                  { class: "tree-label", title: isLocked ? `Required by ${list}` : "" },
+                  checkbox({
+                    hostId,
+                    key: item.id,
+                    label: `${item.label} on ${hostLabel}`,
+                    state: checked.has(item.id) ? "on" : "off",
+                    disabled: ctx.disabled || isLocked,
+                    title: isLocked ? `Required by ${list}` : ctx.reason || "",
+                    onChange: (on) => ctx.onItem(item.id, on),
+                  }),
+                  el("span", { class: "tree-name", text: item.label })
+                ),
+                isLocked ? el("span", { class: "muted tree-required", text: `required by ${list}`, title: `Required by ${list}` }) : null
+              )
+            );
+          }
         }
       }
+    };
+    for (const source of ctx.tree) {
+      if (ctx.showSources) {
+        root.append(nodeRow(source, 0, source.source, `${source.source} on ${hostLabel}`, source.version ? `v${source.version}` : ""));
+        if (!expanded.has(source.key)) continue;
+      }
+      addKits(source);
     }
     return root;
   }
