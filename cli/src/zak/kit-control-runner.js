@@ -1,7 +1,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { fork } = require('node:child_process');
-const { validateDescriptor, compatibleDescriptor } = require('./kit-source-pins');
+const { validateDescriptor, pinKey } = require('./kit-source-pins');
 function runControlled(pkg, args, { mode = 'apply', env = process.env, descriptor,
   onPrepare, onResult, timeoutMs = 900000 } = {}) {
   if (!['apply', 'select'].includes(mode) || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1)
@@ -9,8 +9,8 @@ function runControlled(pkg, args, { mode = 'apply', env = process.env, descripto
   let metadata;
   try { metadata = JSON.parse(fs.readFileSync(path.join(pkg, 'package.json'), 'utf8')); }
   catch { throw new Error('invalid controlled kit metadata'); }
-  if (metadata.kitControlProtocol !== 1 || !fs.existsSync(path.join(pkg, 'src/installer/cli/kit-control.js')))
-    throw new Error('kit release requires source-control protocol 1');
+  if (metadata.kitControlProtocol !== 2 || !fs.existsSync(path.join(pkg, 'src/installer/cli/kit-control.js')))
+    throw new Error('kit release requires source-control protocol 2');
   const childEnv = { ...env, ZAK_KIT_CONTROL: mode };
   for (const key of ['GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN']) delete childEnv[key];
   const expected = mode === 'apply' ? validateDescriptor(descriptor) : null;
@@ -39,7 +39,7 @@ function runControlled(pkg, args, { mode = 'apply', env = process.env, descripto
               new Set(packet.targets).size !== packet.targets.length) throw error();
           targets = packet.targets;
         } else if (mode === 'apply' && packet.kind === 'prepare' && !prepared) {
-          if (!compatibleDescriptor(packet.descriptor, expected) || typeof onPrepare !== 'function') throw error();
+          if (pinKey(packet.descriptor) !== pinKey(expected) || typeof onPrepare !== 'function') throw error();
           await onPrepare(packet.descriptor);
           preparedDescriptor = validateDescriptor(packet.descriptor);
           prepared = true;

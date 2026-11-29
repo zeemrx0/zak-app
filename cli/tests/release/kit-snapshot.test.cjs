@@ -5,20 +5,15 @@ const os = require('node:os');
 const path = require('node:path');
 const { cacheRoot } = require('../../src/zak/kit-cache');
 const { localSource } = require('../../src/zak/kit-local-source');
+const { writeKit } = require('../kit-fixture.cjs');
 const { kitSnapshot, pinnedSnapshot } = require('../../src/zak/kit-snapshot');
-function fixture(t, protocol = 1) {
+function fixture(t, protocol = 2) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zak-snapshot-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const home = path.join(root, 'home'), kit = path.join(root, 'kit');
   fs.mkdirSync(home);
-  fs.mkdirSync(path.join(kit, 'scripts'), { recursive: true });
-  fs.mkdirSync(path.join(kit, 'src/installer/cli'), { recursive: true });
-  fs.writeFileSync(path.join(kit, 'package.json'), JSON.stringify({ name: 'z-agent-kit', version: '8.0.0',
-    kitControlProtocol: protocol, repository: 'https://github.com/fixture/public-kit.git' }));
-  fs.writeFileSync(path.join(kit, 'scripts/ship-kit.cjs'), '// fixture');
-  fs.writeFileSync(path.join(kit, 'src/installer/cli/kit-control.js'), '// fixture');
-  const state = { HOME: home };
-  return { state, root, kit, source: protocol === 1 ? localSource(kit) : null };
+  writeKit(kit, { name: 'fixture-kit', version: '8.0.0', protocol, repository: 'https://github.com/fixture/public-kit.git' });
+  return { state: { HOME: home }, root, kit, source: protocol === 2 ? localSource(kit) : null };
 }
 test('read-only fresh snapshots remain transient and never create the cache', async t => {
   const f = fixture(t), handle = await kitSnapshot(f.source, { readonly: true }, f.state);
@@ -44,19 +39,13 @@ test('missing or edited pinned generations fail', async t => {
   fs.rmSync(path.dirname(handle.pkg), { recursive: true, force: true });
   assert.throws(() => pinnedSnapshot(pin, f.state), /unavailable/);
 });
-test('pins to a public or private remote still resolve from their cached generation', async t => {
+test('a pinned generation of another package name is refused', async t => {
   const f = fixture(t), handle = await kitSnapshot(f.source, {}, f.state);
-  for (const remote of [{ repository: 'fixture/public-kit', transport: 'curl', channel: 'stable', distribution: 'public' },
-    { repository: 'fixture/public-kit', transport: 'gh', channel: 'stable', distribution: 'private', repositoryId: 42, ownerId: 7 }]) {
-    const root = cacheRoot(remote, f.state);
-    fs.mkdirSync(root, { recursive: true, mode: 0o700 });
-    fs.cpSync(path.dirname(handle.pkg), path.join(root, handle.snapshot.id), { recursive: true });
-    const exact = pinnedSnapshot({ source: remote, snapshot: handle.snapshot }, f.state);
-    assert.equal(exact.pkg, path.join(root, handle.snapshot.id, 'package'));
-  }
+  const pin = { source: { ...f.source, name: 'other-kit' }, snapshot: handle.snapshot };
+  assert.throws(() => pinnedSnapshot(pin, f.state), /unavailable|identity/);
 });
 test('protocol-incompatible kits fail before persistent cache mutation', t => {
-  const f = fixture(t, 0);
-  assert.throws(() => localSource(f.kit), /not a z-agent-kit checkout/);
+  const f = fixture(t, 1);
+  assert.throws(() => localSource(f.kit), /control protocol 1; zak requires 2/);
   assert.equal(fs.existsSync(path.join(f.state.HOME, '.local/share/zak-kit-cache')), false);
 });

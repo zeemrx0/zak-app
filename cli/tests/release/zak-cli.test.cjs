@@ -52,8 +52,8 @@ test('update alias preserves kit update dispatch, validation, help, and exit cod
   const root = path.resolve(__dirname, '../..');
   for (const options of [
     [],
-    ['/project with spaces', '--target', 'claude,codex', '--tier', 'general', '--json', '--force', '--dry-run'],
-    ['--global', '--target', 'codex', '--tier', 'general'],
+    ['/project with spaces', '--target', 'claude,codex', '--kit', 'general', '--json', '--force', '--dry-run'],
+    ['--global', '--target', 'codex', '--kit', 'general'],
   ]) {
     const argv = ['update', ...options];
     assert.equal(await main(argv, root), 7);
@@ -76,7 +76,7 @@ test('update alias preserves kit update dispatch, validation, help, and exit cod
   }
   assert.equal(calls.length, dispatched);
   assert.match(HELP, /zak update \[options\]/);
-  assert.match(HELP, /zak kit source \[<path>\]/);
+  assert.match(HELP, /zak kit source add \[<path>\]/);
   assert.doesNotMatch(HELP, /public|private|--transport/);
 });
 test('CLI install is byte-idempotent and self-uninstall leaves kit files', t => {

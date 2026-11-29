@@ -2,11 +2,20 @@
 /** Canonical host paths shared by kit installers and generated CLI lookup. */
 const fs = require("node:fs");
 const path = require("node:path");
+const SOURCE = /^[a-z][a-z0-9-]*$/;
+/** Locks written by the former single-installer layout; a source-scoped installer refuses them. */
+const LEGACY_LOCK_NAMES = ["zak-lock.json", "z-lock.json", "z-global-lock.json"];
+const SOURCE_LOCK = /^zak-lock-([a-z][a-z0-9-]*)\.json$/;
+function requireSource(source) {
+  if (typeof source !== "string" || !SOURCE.test(source)) throw new Error("invalid kit source name");
+  return source;
+}
 function absolute(value, label) {
   if (typeof value !== "string" || !value || !path.isAbsolute(value)) throw new Error(`${label} must be an absolute path`);
   return path.resolve(value);
 }
-function globalTarget(name, env = process.env) {
+function globalTarget(name, env = process.env, source) {
+  requireSource(source);
   if (!["codex", "claude"].includes(name)) throw new Error(`unsupported host: ${name}`);
   const home = absolute(env.HOME, "HOME");
   let rootDir, skillsRoot;
@@ -19,9 +28,10 @@ function globalTarget(name, env = process.env) {
     rootDir = env.CLAUDE_CONFIG_DIR ? absolute(env.CLAUDE_CONFIG_DIR, "CLAUDE_CONFIG_DIR") : path.join(home, ".claude");
     skillsRoot = path.join(rootDir, "skills");
   }
-  return { name, scope: "user", rootDir, skillsRoot, skills: "skills", rules: name === "codex" ? "z-rules" : "rules", startup: name === "codex" ? "AGENTS.md" : undefined, lock: "zak-lock.json", guard: "z-global-operation.lock", marker: `.${name}/z-project.json`, invocation: name === "codex" ? "$" : "/" };
+  return { name, scope: "user", rootDir, skillsRoot, skills: "skills", rules: name === "codex" ? "z-rules" : "rules", startup: name === "codex" ? "AGENTS.md" : undefined, lock: `zak-lock-${source}.json`, source, guard: "z-global-operation.lock", marker: `.${name}/z-project.json`, invocation: name === "codex" ? "$" : "/" };
 }
-function hostTarget(name) {
+function hostTarget(name, source) {
+  requireSource(source);
   if (!["codex", "claude"].includes(name))
     throw new Error(`unsupported host: ${name}`);
   const root = `.${name}`;
@@ -32,7 +42,8 @@ function hostTarget(name) {
     rules: name === "codex" ? `${root}/z-rules` : `${root}/rules`,
     agents: `${root}/agents`,
     marker: `${root}/z-project.json`,
-    lock: `${root}/zak-lock.json`,
+    lock: `${root}/zak-lock-${source}.json`,
+    source,
     guard: `${root}/z-operation.lock`,
     startup: name === "codex" ? "AGENTS.md" : undefined,
     invocation: name === "codex" ? "$" : "/",
@@ -57,14 +68,15 @@ function canonicalDirectory(value) {
     throw new Error("foreign target ancestor ownership");
   return resolved;
 }
-function resolveTarget({ host, scope, project, env = process.env }) {
+function resolveTarget({ host, scope, project, env = process.env, source }) {
+  requireSource(source);
   if (!["project", "global"].includes(scope)) throw new Error("invalid target scope");
   if (!["codex", "claude"].includes(host)) throw new Error("unsupported host");
   const canonicalProject = scope === "global" ? null : canonicalDirectory(project);
-  const target = scope === "global" ? globalTarget(host, env) : hostTarget(host);
+  const target = scope === "global" ? globalTarget(host, env, source) : hostTarget(host, source);
   const controlRoot = canonicalDirectory(target.rootDir || path.join(canonicalProject, target.root));
   const skillsRoot = canonicalDirectory(target.skillsRoot || path.join(canonicalProject, target.skills));
   const lockPath = target.rootDir ? path.join(controlRoot, target.lock) : path.join(canonicalProject, target.lock);
   return Object.freeze({ schema: 1, host, scope, project: canonicalProject, controlRoot, skillsRoot, lockPath });
 }
-module.exports = { globalTarget, hostTarget, resolveTarget };
+module.exports = { globalTarget, hostTarget, resolveTarget, LEGACY_LOCK_NAMES, SOURCE_LOCK };

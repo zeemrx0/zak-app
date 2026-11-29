@@ -10,16 +10,20 @@ const HELP = `zak — independent CLI and kit management
   zak self-uninstall
   zak update [options] (alias for zak kit update)
   zak kit install|update|check|uninstall [options]
-  zak kit inventory [project] [--global] [--target codex,claude] --json (read-only item catalog)
-  zak kit source [<path>] (no argument: show the path, or prompt in a terminal)
+  zak kit inventory [project] [--global] [--target codex,claude] [--source <name>] --json (read-only item catalog)
+  zak kit source [list] [--json] (registered kit sources)
+  zak kit source add [<path>] (register a local kit folder, or prompt for the path in a terminal)
+  zak kit source remove <name> (refused while kits of that source are installed)
 
-Kit source: a local z-agent-kit folder set with 'zak kit source <path>'. Clone z-agent-kit yourself.
-Install and update pack that folder with npm pack, then install it like a release. The channel follows its version.
-Check and uninstall use the kit snapshot pinned at install time.
-Kit options: [project] --target codex,claude --tier <tiers> --global (-g) --json
-Item options: --select <tier/kind/name,...> installs only the listed items and what they require.
+Kit sources: local kit folders registered with 'zak kit source add <path>'. Clone the kit repository yourself.
+Install and update pack the folder with npm pack, then install it like a release. The channel follows its version.
+Check and uninstall use the kit snapshot pinned at install time. Each source has its own lock and pin on every host.
+Kit options: [project] --target codex,claude --source <name> --kit <ids> --no-kit <ids> --global (-g) --json
+  --source <name> picks the kit source. It is required when more than one source is registered.
+  --kit <ids> installs the listed kits. A new install needs it. Update and check reuse the kits in the lock.
+Item options: --select <kit/kind/name,...> installs only the listed items and what they require.
   --follow <host> makes one target copy another host's selection and keeps the link. --no-follow stops it.
-Update and check on a host also run every host whose lock follows it. An explicit --select or --tier on a follower breaks its link.
+Update and check on a host also run every host whose lock follows it. An explicit --select or --kit on a follower breaks its link.
 self-update never changes installed kits; self-uninstall leaves kits and cache.`;
 function kitArgs(operation, args) {
   const mode = { install: [], update: ['--update'], check: ['--check'], uninstall: ['--uninstall'] }[operation];

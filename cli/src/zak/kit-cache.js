@@ -14,7 +14,7 @@ function envelope(pkg, receipt, cleanup = () => {}) {
   let metadata;
   try { metadata = JSON.parse(fs.readFileSync(path.join(pkg, 'package.json'), 'utf8')); }
   catch { throw new Error('invalid controlled kit metadata'); }
-  if (metadata.kitControlProtocol !== 1) throw new Error('kit release requires source-control protocol 1');
+  if (metadata.kitControlProtocol !== 2) throw new Error('kit release requires source-control protocol 2');
   const snapshot = { id: receipt.id, tag: receipt.tag, files: receipt.files };
   validateSnapshot(snapshot);
   return { pkg, snapshot, cleanup };
@@ -23,7 +23,7 @@ function cacheRoot(source, env) {
   if (!env.HOME || !path.isAbsolute(env.HOME) || env.XDG_DATA_HOME && !path.isAbsolute(env.XDG_DATA_HOME))
     throw new Error('absolute HOME and XDG_DATA_HOME are required');
   const base = env.XDG_DATA_HOME || path.join(env.HOME, '.local/share');
-  const key = source.transport === 'local' ? `${source.repository}:local:${source.path}` : `${source.repository}:${source.transport}`;
+  const key = source.transport === 'local' ? `${source.name}:${source.repository}:local:${source.path}` : `${source.repository}:${source.transport}`;
   return safeParents(path.join(base, 'zak-kit-cache', hash(Buffer.from(key)), source.channel));
 }
 function load(root, source) {
@@ -32,7 +32,7 @@ function load(root, source) {
   let receipt;
   try { receipt = JSON.parse(fs.readFileSync(file, 'utf8')); }
   catch (cause) { throw new Error('invalid kit cache receipt', { cause }); }
-  if (receipt.repository !== source.repository || receipt.transport !== source.transport || receipt.channel !== source.channel ||
+  if (receipt.name !== source.name || receipt.repository !== source.repository || receipt.transport !== source.transport || receipt.channel !== source.channel ||
       !/^[a-f0-9]{64}$/.test(receipt.id) || !receipt.files) throw new Error('kit cache identity mismatch');
   const pkg = safeParents(path.join(root, receipt.id, 'package'));
   const actual = files(pkg);
@@ -57,7 +57,7 @@ async function kitPackage(source, refresh, env = process.env, options = {}) {
     let metadata;
     try { metadata = JSON.parse(fs.readFileSync(path.join(pkg, 'package.json'))); }
     catch (cause) { throw new Error('invalid kit metadata', { cause }); }
-    if (metadata.name !== 'z-agent-kit' || `v${metadata.version}` !== tag || releaseRepository(metadata) !== source.repository ||
+    if (metadata.name !== source.name || `v${metadata.version}` !== tag || releaseRepository(metadata) !== source.repository ||
         !fs.existsSync(path.join(pkg, 'scripts/ship-kit.cjs'))) throw new Error('kit archive identity or entry point mismatch');
     const inventory = files(pkg);
     const receipt = { ...source, id, tag, files: inventory };

@@ -4,6 +4,8 @@ const { hash } = require('./cli-safety');
 const { acquire } = require('./cli-lock');
 const { validateSource } = require('../release/release-download');
 const { STABLE, BETA } = require('../release/release-metadata');
+const { LEGACY_LOCK_NAMES } = require('./kit-target-locator');
+const { NAME } = require('./kit-local-source');
 const { privateDirectory, readPrivate, writePrivate } = require('./kit-private-state');
 function validateDescriptor(value) {
   if (!value || value.schema !== 1 || !['codex', 'claude'].includes(value.host) ||
@@ -15,15 +17,6 @@ function validateDescriptor(value) {
     throw new Error('unexpected source target descriptor field');
   return { schema: 1, host: value.host, scope: value.scope, project: value.project,
     controlRoot: value.controlRoot, skillsRoot: value.skillsRoot, lockPath: value.lockPath };
-}
-function legacyDescriptor(descriptor) {
-  const value = validateDescriptor(descriptor);
-  return { ...value, lockPath: path.join(value.controlRoot, value.scope === 'global' ? 'z-global-lock.json' : 'z-lock.json') };
-}
-function compatibleDescriptor(actual, expected) {
-  const value = validateDescriptor(expected);
-  const key = pinKey(actual);
-  return key === pinKey(value) || path.basename(value.lockPath) === 'zak-lock.json' && key === pinKey(legacyDescriptor(value));
 }
 function pinKey(descriptor) { return hash(Buffer.from(JSON.stringify(validateDescriptor(descriptor)))); }
 function stateRoot(env, create = false) {
@@ -47,10 +40,8 @@ function validatePin(value, descriptor) {
       !['install', 'update', 'uninstall'].includes(value.operation) ||
       pinKey(value.descriptor) !== pinKey(descriptor)) throw new Error('invalid installed source receipt');
   try { validateSource(value.source, {}); } catch { throw new Error('invalid installed source identity'); }
-  if (!['public', 'private', 'local'].includes(value.source.distribution) ||
-      value.source.distribution === 'private' && (value.source.transport !== 'gh' ||
-        !Number.isSafeInteger(value.source.repositoryId) || value.source.repositoryId <= 0 ||
-        !Number.isSafeInteger(value.source.ownerId) || value.source.ownerId <= 0))
+  if (value.source.distribution !== 'local' || !NAME.test(value.source.name) ||
+      path.basename(value.descriptor.lockPath) !== `zak-lock-${value.source.name}.json`)
     throw new Error('invalid installed source identity');
   validateSnapshot(value.snapshot);
   const version = value.snapshot.tag.slice(1);
@@ -60,39 +51,31 @@ function validatePin(value, descriptor) {
 }
 function readPin(descriptor, env = process.env) {
   const value = readPrivate(path.join(stateRoot(env), pinKey(descriptor) + '.json'));
-  if (value !== null) return validatePin(value, descriptor);
-  if (path.basename(descriptor.lockPath) !== 'zak-lock.json') return null;
-  const old = legacyDescriptor(descriptor);
-  const prior = readPrivate(path.join(stateRoot(env), pinKey(old) + '.json'));
-  return prior === null ? null : validatePin(prior, old);
-}
-function sameSourceIdentity(a, b) {
-  return a.distribution === b.distribution && (a.distribution === 'private'
-    ? a.repositoryId === b.repositoryId && a.ownerId === b.ownerId
-    : a.repository === b.repository);
-}
-function priorReceipt(descriptor, env) {
-  if (path.basename(descriptor.lockPath) !== 'zak-lock.json') return null;
-  const old = legacyDescriptor(descriptor);
-  const file = path.join(stateRoot(env), pinKey(old) + '.json');
-  const value = readPrivate(file);
-  return value === null ? null : { file, value: validatePin(value, old) };
+  return value === null ? null : validatePin(value, descriptor);
 }
 function writePin(value, env = process.env) {
   validatePin(value, value.descriptor);
-  const prior = priorReceipt(value.descriptor, env);
-  if (prior && value.source.distribution !== 'local' && !sameSourceIdentity(prior.value.source, value.source))
-    throw new Error('conflicting legacy source identity');
   writePrivate(path.join(stateRoot(env, true), pinKey(value.descriptor) + '.json'), value);
-  if (prior) fs.unlinkSync(prior.file);
 }
 function removePin(descriptor, env = process.env) {
-  const pin = readPin(descriptor, env);
-  const prior = priorReceipt(descriptor, env);
-  if (pin && prior && !sameSourceIdentity(prior.value.source, pin.source))
-    throw new Error('conflicting legacy source identity');
-  if (pin !== null) fs.unlinkSync(path.join(stateRoot(env), pinKey(pin.descriptor) + '.json'));
-  if (prior && pinKey(prior.value.descriptor) !== pinKey(pin?.descriptor || descriptor)) fs.unlinkSync(prior.file);
+  if (readPin(descriptor, env) !== null) fs.unlinkSync(path.join(stateRoot(env), pinKey(descriptor) + '.json'));
+}
+// Receipts of the former single-installer layout are keyed by a descriptor whose lock has an old name.
+// Returns that old lock path, or null.
+function legacyPin(descriptor, env = process.env) {
+  const value = validateDescriptor(descriptor);
+  for (const name of LEGACY_LOCK_NAMES) {
+    const lockPath = path.join(value.controlRoot, name);
+    if (fs.existsSync(path.join(stateRoot(env), pinKey({ ...value, lockPath }) + '.json'))) return lockPath;
+  }
+  return null;
+}
+// Pins that name a source, whatever their state, so a source is not removed while kits of it are installed.
+function pinsOfSource(name, env = process.env) {
+  let names;
+  try { names = fs.readdirSync(stateRoot(env)); } catch (error) { if (error.code === 'ENOENT') return []; throw error; }
+  return names.filter(file => /^[a-f0-9]{64}\.json$/.test(file))
+    .map(file => readPrivate(path.join(stateRoot(env), file))).filter(pin => pin?.source?.name === name);
 }
 function lockSources(env = process.env) { return acquire(stateRoot(env, true), '.source-operation-lock'); }
-module.exports = { compatibleDescriptor, legacyDescriptor, pinKey, stateRoot, validateDescriptor, validateSnapshot, readPin, writePin, removePin, lockSources };
+module.exports = { pinKey, stateRoot, validateDescriptor, validateSnapshot, readPin, writePin, removePin, legacyPin, pinsOfSource, lockSources };

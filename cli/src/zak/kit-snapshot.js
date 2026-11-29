@@ -21,7 +21,7 @@ function pinnedSnapshot(pin, env = process.env) {
   let metadata;
   try { metadata = JSON.parse(fs.readFileSync(path.join(pkg, 'package.json'), 'utf8')); }
   catch { throw new Error('invalid pinned kit metadata'); }
-  if (metadata.kitControlProtocol !== 1 || `v${metadata.version}` !== pin.snapshot.tag ||
+  if (metadata.kitControlProtocol !== 2 || metadata.name !== pin.source.name || `v${metadata.version}` !== pin.snapshot.tag ||
       releaseRepository(metadata) !== pin.source.repository) throw new Error('pinned kit identity mismatch');
   return { pkg, snapshot: pin.snapshot, cleanup() {} };
 }

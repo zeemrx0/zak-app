@@ -14,18 +14,18 @@ test(`real kit control handshake on disposable ${host} ${scope} roots`, { skip: 
   fs.mkdirSync(home); fs.mkdirSync(project);
   const env = { ...process.env, HOME: home };
   for (const key of ['XDG_DATA_HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR']) delete env[key];
-  const descriptor = resolveTarget({ host, scope, project, env });
+  const descriptor = resolveTarget({ host, scope, project, env, source: 'z-agent-kit' });
   const scopeArgs = scope === 'global' ? ['--global'] : [];
   const projectArgs = scope === 'global' ? [] : [project];
   const events = [];
-  const install = await runControlled(KIT, [...projectArgs, '--target', host, '--tier', 'general', ...scopeArgs], {
+  const install = await runControlled(KIT, [...projectArgs, '--target', host, '--kit', 'general', ...scopeArgs], {
     env, descriptor, timeoutMs: 30000,
     onPrepare(value) { assert.equal(fs.existsSync(value.controlRoot), false); events.push('authorized'); },
     onResult(packet) { assert.equal(packet.complete, true); assert.equal(fs.existsSync(packet.descriptor.lockPath), true); events.push('installed'); },
   });
   assert.equal(install.code, 0); assert.deepEqual(events, ['authorized', 'installed']);
   const prior = fs.readFileSync(descriptor.lockPath);
-  const check = await runControlled(KIT, [...projectArgs, '--target', host, '--check', '--tier', 'general', ...scopeArgs], {
+  const check = await runControlled(KIT, [...projectArgs, '--target', host, '--check', '--kit', 'general', ...scopeArgs], {
     env, descriptor, timeoutMs: 30000, onPrepare() {}, onResult(packet) { assert.equal(packet.exitCode, 0); },
   });
   assert.equal(check.code, 0); assert.deepEqual(fs.readFileSync(descriptor.lockPath), prior);

@@ -8,11 +8,11 @@ const { resolveTarget } = require('../../src/zak/kit-target-locator');
 function fixture(t, body) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zak-control-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const env = { HOME: root }, descriptor = resolveTarget({ host: 'codex', scope: 'project', project: root, env });
+  const env = { HOME: root }, descriptor = resolveTarget({ host: 'codex', scope: 'project', project: root, env, source: 'fixture-kit' });
   const pkg = path.join(root, 'package');
   fs.mkdirSync(path.join(pkg, 'scripts'), { recursive: true });
   fs.mkdirSync(path.join(pkg, 'src/installer/cli'), { recursive: true });
-  fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ kitControlProtocol: 1 }));
+  fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ kitControlProtocol: 2 }));
   fs.writeFileSync(path.join(pkg, 'src/installer/cli/kit-control.js'), '// fixture');
   fs.writeFileSync(path.join(pkg, 'scripts/ship-kit.cjs'), `const descriptor=${JSON.stringify(descriptor)};\n${body}`);
   return { env, descriptor, pkg, root };
@@ -28,14 +28,8 @@ test('parent verifies the target and persists intent before allowing mutation', 
     onResult(packet) { assert.equal(fs.existsSync(packet.descriptor.lockPath), true); events.push('completed'); } });
   assert.equal(result.code, 0); assert.deepEqual(events, ['pending', 'completed']);
 });
-test('pinned predecessor lock filename is accepted but result cannot switch targets', async t => {
-  const f = fixture(t, approvedChild);
-  const script = path.join(f.pkg, 'scripts/ship-kit.cjs');
-  fs.writeFileSync(script, fs.readFileSync(script, 'utf8').replace('zak-lock.json', 'z-lock.json'));
-  const result = await runControlled(f.pkg, [], { env: f.env, descriptor: f.descriptor,
-    onPrepare(actual) { assert.equal(path.basename(actual.lockPath), 'z-lock.json'); }, onResult() {} });
-  assert.equal(result.code, 0);
-  const g = fixture(t, approvedChild.replace("process.send({schema:1,kind:'result'", "descriptor.lockPath=descriptor.lockPath.replace('zak-lock.json','z-lock.json');process.send({schema:1,kind:'result'"));
+test('a result that names another target cannot switch targets', async t => {
+  const g = fixture(t, approvedChild.replace("process.send({schema:1,kind:'result'", "descriptor.host='claude';process.send({schema:1,kind:'result'"));
   await assert.rejects(runControlled(g.pkg, [], { env: g.env, descriptor: g.descriptor,
     onPrepare() {}, onResult() { throw Error('must not reach'); } }), /controlled kit failed/);
 });
@@ -52,7 +46,7 @@ test('missing protocol and wrong descriptors cannot mutate a target', async t =>
   fs.writeFileSync(path.join(f.pkg, 'package.json'), '{}');
   assert.throws(() => runControlled(f.pkg, [], { env: f.env, descriptor: f.descriptor }), /protocol/);
   assert.equal(fs.existsSync(f.descriptor.controlRoot), false);
-  fs.writeFileSync(path.join(f.pkg, 'package.json'), JSON.stringify({ kitControlProtocol: 1 }));
+  fs.writeFileSync(path.join(f.pkg, 'package.json'), JSON.stringify({ kitControlProtocol: 2 }));
   await assert.rejects(runControlled(f.pkg, [], { env: f.env, descriptor: { ...f.descriptor, host: 'claude' },
     onPrepare() { throw Error('must not reach'); }, onResult() {} }), /controlled kit failed/);
   assert.equal(fs.existsSync(f.descriptor.controlRoot), false);

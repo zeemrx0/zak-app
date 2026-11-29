@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { buildRelease } = require('../../scripts/build/build-release.cjs');
+const { writeKit } = require('../kit-fixture.cjs');
 const { runZak, runProcess } = require('../zak-release-helper.cjs');
 const { unpack } = require('../../src/release/archive-package');
 const { hash } = require('../../src/zak/cli-safety');
@@ -31,15 +32,12 @@ test('real CLI release upgrades independently and preserves kit state/cache', { 
   const second = buildRelease(nextRoot, path.join(dir, 'release1'));
   assert.notEqual(second.archive, first.archive, 'upgrade fixture must use a distinct version');
   const secondBytes = fs.readFileSync(path.join(second.out, second.archive));
-  const kitRoot = path.join(dir, 'kit'); fs.mkdirSync(path.join(kitRoot, 'scripts'), { recursive: true });
-  fs.writeFileSync(path.join(kitRoot, 'package.json'), JSON.stringify({ name: 'z-agent-kit', version: '9.0.0',
-    kitControlProtocol: 1, repository: 'https://github.com/fixture/kit.git' }));
-  fs.mkdirSync(path.join(kitRoot, 'src/installer/cli'), { recursive: true });
-  fs.writeFileSync(path.join(kitRoot, 'src/installer/cli/kit-control.js'), '// fixture protocol');
+  const kitRoot = path.join(dir, 'kit');
+  writeKit(kitRoot, { name: 'fixture-kit', version: '9.0.0', repository: 'https://github.com/fixture/kit.git' });
   fs.copyFileSync(path.join(ROOT, 'src/zak/kit-target-locator.js'), path.join(kitRoot, 'target-locator.js'));
   fs.writeFileSync(path.join(kitRoot, 'scripts/ship-kit.cjs'), `
 const fs=require('node:fs'),p=require('node:path'),a=process.argv.slice(2),f=p.join(process.cwd(),'.fixture-kit');
-const host=a[a.indexOf('--target')+1];const descriptor=require('../target-locator').resolveTarget({host,scope:'project',project:process.cwd()});
+const host=a[a.indexOf('--target')+1];const descriptor=require('../target-locator').resolveTarget({host,scope:'project',project:process.cwd(),source:'fixture-kit'});
 process.on('message',m=>{if(m.sequence===1){
 if(a.includes('--uninstall')){fs.rmSync(descriptor.lockPath,{force:true});fs.rmSync(f,{force:true});}
 else if(!a.includes('--check')){fs.mkdirSync(descriptor.controlRoot,{recursive:true});fs.writeFileSync(descriptor.lockPath,'owned');fs.writeFileSync(f,'kit 9.0.0');}
@@ -67,7 +65,7 @@ process.send({schema:1,kind:'result',sequence:2,descriptor,exitCode:process.exit
   };
   assert.equal((await command(['--version'])).trim(), first.version);
   const kitOptions = ['--target', 'claude,codex', '--json'];
-  await command(['kit', 'source', kitRoot]);
+  await command(['kit', 'source', 'add', kitRoot]);
   await command(['kit', 'install', ...kitOptions]);
   const beforeKit = fs.readFileSync(path.join(project, '.fixture-kit'));
   const receipt = path.join(home, '.local/share/zak/receipt.json');
