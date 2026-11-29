@@ -9,15 +9,15 @@ The sidebar lists installs (This Mac and each project you add), then configurati
 shows the `zak` and `node` versions. Click it for the tool paths and whether the agents config file exists.
 
 - **This Mac and project pages.** One card per agent (Claude Code, Codex), stacked vertically, so a new agent adds a
-  card below. The card head shows the agent, the kit version from its `zak-lock.json` and a state: Not checked,
+  card below. The card head shows the agent, the kit version from its source lock and a state: Not checked,
   Checking…, In sync, N changes, Lock update (no file changes, but the lock file needs an update), Items changed
   (staged edits differ from the lock), Install staged, Not installed or Check failed. Check runs once per location
   when you first open it, and again from the Check button. Once a location has been checked, its sidebar item shows
   a green, amber or red dot.
-  Below the head is a tree: tier, then kind (Rules, Skills, Agents), then item. Each row has a disclosure button and
-  a checkbox. Tier and kind rows are tri-state and show "N of M". The catalog comes from `zak kit inventory`, which
-  reads the local kit folder, so it needs a kit source (the page offers "Open Kit Source" when none is set). Only
-  checked items install. `general` is a normal tier, and nothing adds it for you. When you check an item, the app
+  Below the head is a tree: source, then kit, kind (Rules, Skills, Agents), then item. Each row has a disclosure button and
+  a checkbox. Kit and kind rows are tri-state and show "N of M". The catalog comes from `zak kit inventory`, which
+  reads the local kit folder, so it reads registered kit sources (use Kit Sources to add one). Only
+  checked items install. No kit is selected by default. When you check an item, the app
   also checks the items it requires. Those rows read "required by X" and stay locked while X is checked.
   The tree starts at what the lock records and only stages changes: a blue mark flags each staged item, and the
   card foot names them ("Install 3 items. Remove 1 item.") next to Revert and "Apply N Changes…", which opens the
@@ -28,7 +28,7 @@ shows the `zak` and `node` versions. Click it for the tool paths and whether the
   ("Follows Claude Code. 14 of 22 items."), and the link is saved as `follows` in the follower's lock. The switch is
   disabled until the other agent is installed, and on a source that another agent follows. Switching it off stages
   an unlink, and the agent keeps its current items. An Apply or Update on a source also updates its followers.
-  Check never changes the link. Every kit operation runs once per host, because hosts can carry different items.
+  Check never changes the link. Each operation runs per host and source pair, because each source owns its installed content.
 - **Plan sheet.** Update…, and Install… and Uninstall… under More, first run a dry run and open a sheet that lists the
   planned operations per host, grouped by action (removals first, in red, always expanded) and by folder (two
   path segments, for example `skills/<name>/`), with counts. Global paths are shown relative to the host root.
@@ -60,9 +60,8 @@ shows the `zak` and `node` versions. Click it for the tool paths and whether the
   validator's errors in the sheet. A 409 reports that the template changed on disk and offers Reload. "Reset to
   Default…" (only for an edited template) confirms in the same sheet and deletes the override. Switching templates
   with unsaved edits asks before it discards them. Overrides live in `~/.zak/templates` (or `Z_TEMPLATES_DIR`).
-  If Node.js or `templates.cjs` is missing, the page says to install the kit's `unity` tier for Claude Code or Codex.
-- **Kit Source.** Shows the current local kit folder (or "Not set") and sets another folder, with a confirm sheet
-  before the change. If the CLI rejects the folder, the sheet shows its message.
+  If Node.js or `templates.cjs` is missing, the page says to install the `unity` kit for Claude Code or Codex.
+- **Kit Sources.** Lists registered folders with name, folder, version, kits and status. Add a folder with the folder picker. Remove it after uninstalling its kits. The page groups host content by source, kit, kind and item. It hides source rows when one source is registered. A legacy-install banner disables Apply and Install until the older install is removed with zak 0.5.x.
 
 ## Install
 
@@ -116,7 +115,7 @@ temporary HOME.
 - `zak` installed (for example `~/.local/bin/zak`) and Node.js on the login-shell PATH.
 - For Agent Models: the kit installed with the `z-delegation` skill, so `z-delegate.cjs` exists in
   `~/.claude/skills/z-delegation/scripts/` or `${CODEX_HOME:-~/.codex}/skills/z-delegation/scripts/`.
-- For Templates: the kit's `unity` tier, so `templates.cjs` exists in `~/.claude/skills/z-unity-setup/scripts/` or
+- For Templates: the `unity` kit, so `templates.cjs` exists in `~/.claude/skills/z-unity-setup/scripts/` or
   `${CODEX_HOME:-~/.codex}/skills/z-unity-setup/scripts/`.
 
 A GUI app on macOS does not get the shell environment. The app runs `$SHELL -lc` once and reads `PATH`,
@@ -161,18 +160,22 @@ The integration test runs the real `z-delegate settings` commands against a temp
 and checks that a save returns 200, a stale hash returns 409 and an invalid result returns 422. It skips itself
 when `node` or `z-delegate.cjs` is missing. It never touches your real config.
 
+## Kit Sources
+
+The Kit Sources page lists each registered local folder with its name, folder, version, kits and status. Add a folder with the folder picker. Remove a source after uninstalling its kits. Host cards group installed content by Source > Kit > Kind > Item. When only one source is registered, source rows are hidden. Operations run for each host and source pair. A legacy-install banner disables Apply and Install until the old install is removed with zak 0.5.x.
+
 ## What the app runs
 
 | Command | Used for |
 | --- | --- |
-| `zak kit <check\|install\|update\|uninstall> --target <t> (--global \| <project>) [--tier <list>] [--no-tier <list>] [--select <ids>] [--follow <host> \| --no-follow] [--dry-run] --json` (`--no-tier` for projects only, `--select` and the follow flags for install and update) | Install pages and plan sheet. stdin is closed, so it never waits for a prompt. |
-| `zak kit inventory --target claude,codex (--global \| <project>) --json` | Item catalog and per-host state for the tree. Read-only. |
-| `zak kit source` and `zak kit source <path>` | Show and set the local kit folder. |
+| `zak kit <check\|install\|update\|uninstall> --target <t> [--source <name>] [--kit <ids>] [--no-kit <ids>] [--select <ids>] [--follow <host> \| --no-follow] [--dry-run] --json` | Install pages and plan sheet. stdin is closed, so it never waits for a prompt. |
+| `zak kit inventory [--source <name>] --target claude,codex --json` | Item catalog and per-host state for the tree. Read-only. |
+| `zak kit source list [--json]`, `add [<path>]` and `remove <name>` | Manage registered local kit sources. |
 | `zak --version`, `node --version` | Tool status. |
 | `node z-delegate.cjs settings state`, `settings preview` and `settings save` (JSON on stdin, one JSON object on stdout) | Agent Models. One process per request; nothing keeps running. |
 | `node templates.cjs list`, `get`, `save` and `reset` (JSON on stdin, one JSON object on stdout) | Templates. One process per request. |
 
-The app also reads `zak-lock.json` files for display: `${CLAUDE_CONFIG_DIR:-~/.claude}` and `${CODEX_HOME:-~/.codex}`
+The app also reads ``zak-lock-<source>.json`` files for display: `${CLAUDE_CONFIG_DIR:-~/.claude}` and `${CODEX_HOME:-~/.codex}`
 (from the app's environment or your login shell) for This Mac, and `<project>/.claude` and `<project>/.codex` for projects. It never writes them. Only `zak kit ...`
 changes kit files.
 

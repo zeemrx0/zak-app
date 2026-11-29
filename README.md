@@ -5,7 +5,7 @@ Monorepo for the zak agent guidance kit tooling.
 - [`cli/`](cli/README.md): the `zak` command-line tool. It installs, updates, checks and removes agent guidance kits.
 - [`desktop/`](desktop/README.md): zAgentKit, a macOS (Apple Silicon) desktop app that runs the `zak` CLI for you.
 
-The CLI and the desktop app share one release tag and version. Releases are published at
+zak manages a registry of local kit sources. The CLI and desktop app share one release tag and version. Releases are published at
 [zeemrx0/zak-app](https://github.com/zeemrx0/zak-app/releases).
 
 ## Install the CLI
@@ -19,7 +19,7 @@ export PATH="$HOME/.local/bin:$PATH"
 zak --version
 ```
 
-See [cli/README.md](cli/README.md) for usage, the local kit source, beta channel and removal.
+See [cli/README.md](cli/README.md) for usage, local kit sources, the beta channel and removal.
 
 ## Install the desktop app
 

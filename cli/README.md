@@ -20,77 +20,61 @@ Edited files, foreign files, and symlinked installation paths are protected.
 For a published beta CLI, use `sh -s -- --channel beta` instead of `sh`.
 If no beta release is available, installation stops instead of using a stable release.
 
-## 2. Manage a kit
+## 2. Manage kits
 
 ```sh
-zak kit install --target claude,codex --tier general
-zak update --target claude,codex --tier general
-zak kit check --target claude,codex --tier general
-zak kit uninstall --target claude,codex
+zak kit source add ./z-agent-kit
+zak kit source list
+zak kit install --source z-agent-kit --target claude,codex --kit general,unity
+zak kit update --source z-agent-kit --target claude,codex
+zak kit check --source z-agent-kit --target claude,codex
+zak kit uninstall --source z-agent-kit --target claude,codex
 ```
 
 `zak update` is an alias for `zak kit update`. Both commands accept the same
-options and update only the kit, not the CLI.
+options and update only the kit, not the CLI. Supported targets are `claude` and
+`codex`. Omit `--target` in a terminal to use the interactive picker.
 
-Supported targets are `claude` and `codex`.
-Omit `--target` to use the interactive picker.
+A source is a local folder. Its `package.json` declares its name, version,
+`kitControlProtocol: 2` and `kitSelectionProtocol: 2`. Kits live under
+`kits/<id>/kit.json`. The source contract and kit
+layout are documented in the [z-agent-kit README](../../z-agent-kit/README.md).
 
-Kits come from a local `z-agent-kit` folder. Clone `z-agent-kit` yourself and set its path
-with `zak kit source <path>` (see section 3). `zak kit install` and `zak kit update` fail with
-`set a local kit path: zak kit source <path>` until you set a path.
+Use `zak kit source list [--json]`, `zak kit source add [<path>]` and
+`zak kit source remove <name>` to manage registered sources. `add` prompts for a
+folder when run in a terminal without a path. The registry is stored as `sources.json` in zak’s state root. Remove a source only
+after uninstalling its kits.
 
-Append `--global` (or `-g`) for user-level guidance. Otherwise, commands apply to the current
-project or a supplied project path. Do not combine `--global` with a project path.
-Global installations require explicit tier selection.
+Pass `--source <name>` to `install`, `update`, `check` and `uninstall` when more
+than one source is registered. With one source, zak selects it automatically.
+Each source owns a separate `zak-lock-<source>.json` lock on each host. A source
+cannot replace files owned by another source, including with `--force`.
 
-Add `--dry-run` to preview changes without applying them.
+Pass `--kit <ids>` when installing. There is no default kit selection. Use
+`--no-kit <ids>` to remove selected kits. Item IDs use `kit/kind/name`.
+`--select <ids>` selects items and their requirements. `--follow <host>` links
+the selection to another host. `--no-follow` removes that link.
 
-### Choose items and link hosts
+Append `--global` (or `-g`) for user-level guidance. Otherwise, commands apply
+to the current project or a supplied project path. Do not combine `--global`
+with a project path. Add `--dry-run` to preview changes.
+
+### Inventory
 
 ```sh
 zak kit inventory --target claude,codex --json
-zak kit install --target claude --select general/skills/z-ste
-zak kit install --target codex --follow claude
-zak kit update --target claude --select general/skills/z-ste,unity/rules/z-unity-core
-zak kit update --target codex --no-follow
+zak kit inventory --source z-agent-kit --target claude,codex --json
 ```
 
-- `--select <ids>` installs only the listed items and the items they require. An ID is `tier/kind/name`.
-- `--follow <host>` makes one `--target` host copy the saved selection of the other host. The link is stored in the follower's lock.
-- `--no-follow` removes the link and keeps the installed files.
-- `zak kit update` and `zak kit check` on a source host also run every host whose lock follows it.
-  The followers run after the source with the same selection. Install and uninstall never expand.
-- An explicit `--select` or `--tier` on a follower, without its source in the same run, breaks the link.
-- `zak kit inventory` is read-only. It prints the items, their dependencies and the saved selection of each host as JSON.
-  It reads the local kit folder and writes no pin.
+Inventory returns schema 2 with `scope` and a `sources` array. Each source entry
+contains its catalog and host state. Use `--source <name>` to request one source.
 
-These flags need a kit folder that declares item selection. An older kit folder fails with
-`kit source <tag> does not support item selection; update the kit folder`.
+## 3. Upgrade from earlier releases
 
-The kit channel follows the version of the local kit folder: a `-beta.N` version is beta, any other release version is stable.
-Kit and CLI channels are independent.
-
-Updates overwrite local edits to kit-managed files. Uninstall removes kit-managed files even when edited.
-Unrelated files, path safety checks, and ownership checks remain protected. Use `--dry-run` to preview either operation.
-Do not manually delete installation records or active-operation guards.
-For installations made with an older installer, remove the kit with its original
-installer, review any retained files, then install it with `zak`.
-
-## 3. Choose the kit source
-
-```sh
-zak kit source ./z-agent-kit      # set the local kit folder
-zak kit source                    # in a terminal: prompt for the folder; otherwise print it
-```
-
-The folder must be a `z-agent-kit` checkout. `zak kit source` with no argument and no terminal prints
-`Kit source: <path>` or `Kit source: not set`.
-
-The path applies to new installs and to `zak update` of installed kits.
-`zak` packs the folder with `npm pack` and installs it like a release, so you can test kit changes before you publish them.
-`zak kit check` and `zak kit uninstall` use the kit snapshot pinned when the kit was installed.
-An installation that was pinned to a public or private remote kit by an earlier release keeps working for `check` and `uninstall`.
-Set a local path to update it, which pins it to the local folder.
+This release does not migrate legacy installs or the previous single
+source setting. Uninstall kits with zak 0.5.x (z-agent-kit 0.9.x) first. Then
+register the source with `zak kit source add <path>` and install again with an
+explicit `--kit <ids>` selection. The app and CLI use the same source registry.
 
 ## 4. Update or remove the CLI
 

@@ -27,8 +27,10 @@ One window to see and change the state of the zak agent kit on this machine:
    project, with a preview before any change.
 2. Agent models: edit `~/.zak/agents.json` (model chain, effort, inherit) for every known agent.
 3. Templates: edit the `z-unity-setup` git and layout templates the kit writes into projects.
-4. Kit source: the local z-agent-kit folder.
+4. Kit Sources: manage local kit folders and their available kits.
 5. Project installs: install, check, update or remove the kit in chosen project folders.
+
+The install view groups content as Source > Kit > Kind > Item. Each source keeps ownership separate on a host.
 
 Success: a maintainer sees what is installed and whether it is in sync within seconds, and never changes files
 without seeing the planned operations first.
@@ -41,11 +43,9 @@ It is a front end for the same commands the maintainer already trusts. Every cha
 ## Operating Context
 
 - Used next to a terminal, Claude Code, Codex and the Orca app, often while testing a local kit folder.
-- Global installs keep a lock file at `~/.claude/zak-lock.json` and `${CODEX_HOME:-~/.codex}/zak-lock.json`;
-  project installs at `<project>/.claude/zak-lock.json` and `<project>/.codex/zak-lock.json`. The lock records
-  `kitVersion` and `tiers`, plus `selectedResources` (the checked items) and `follows` (the host it copies) when set.
-- The item catalog comes from `zak kit inventory`, which reads the local kit folder.
-- `zak kit update|check` with a tier list that differs from the installed tiers plans to remove the missing tiers.
+- Each local source has a separate lock for each host and scope. The CLI owns lock paths and schema.
+- The item catalog comes from `zak kit inventory`, which reads registered local kit folders.
+- Each source can coexist on a host. Keep source ownership separate so one source cannot replace another source’s files.
 
 ## Capabilities and Constraints
 
