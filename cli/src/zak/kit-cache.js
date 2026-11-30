@@ -19,11 +19,17 @@ function envelope(pkg, receipt, cleanup = () => {}) {
   validateSnapshot(snapshot);
   return { pkg, snapshot, cleanup };
 }
+// Kit folders sit directly in <installer>/kits, so the installer root follows from the folder path.
+const installerRoot = source => path.dirname(path.dirname(source.path));
+// What a cache entry is shared by: every kit source of one installer root uses one packed copy, so the
+// receipt names the root, not the kit.
+const cacheIdentity = source => ({ repository: source.repository, transport: source.transport, channel: source.channel,
+  distribution: source.distribution, root: installerRoot(source) });
 function cacheRoot(source, env) {
   if (!env.HOME || !path.isAbsolute(env.HOME) || env.XDG_DATA_HOME && !path.isAbsolute(env.XDG_DATA_HOME))
     throw new Error('absolute HOME and XDG_DATA_HOME are required');
   const base = env.XDG_DATA_HOME || path.join(env.HOME, '.local/share');
-  const key = source.transport === 'local' ? `${source.name}:${source.repository}:local:${source.path}` : `${source.repository}:${source.transport}`;
+  const key = source.transport === 'local' ? `${source.repository}:local:${installerRoot(source)}` : `${source.repository}:${source.transport}`;
   return safeParents(path.join(base, 'zak-kit-cache', hash(Buffer.from(key)), source.channel));
 }
 function load(root, source) {
@@ -32,7 +38,8 @@ function load(root, source) {
   let receipt;
   try { receipt = JSON.parse(fs.readFileSync(file, 'utf8')); }
   catch (cause) { throw new Error('invalid kit cache receipt', { cause }); }
-  if (receipt.name !== source.name || receipt.repository !== source.repository || receipt.transport !== source.transport || receipt.channel !== source.channel ||
+  const identity = cacheIdentity(source);
+  if (Object.keys(identity).some(key => receipt[key] !== identity[key]) ||
       !/^[a-f0-9]{64}$/.test(receipt.id) || !receipt.files) throw new Error('kit cache identity mismatch');
   const pkg = safeParents(path.join(root, receipt.id, 'package'));
   const actual = files(pkg);
@@ -46,7 +53,7 @@ async function kitPackage(source, refresh, env = process.env, options = {}) {
   if (!refresh && fs.existsSync(root)) {
     if (options.envelope) privateDirectory(root);
     const cached = load(root, source);
-    if (cached) return options.envelope ? envelope(cached, readPrivate(path.join(root, 'cache.json'))) : cached;
+    if (cached && declaresKit(cached, source.name)) return options.envelope ? envelope(cached, readPrivate(path.join(root, 'cache.json'))) : cached;
   }
   const { bytes, tag } = packLocal(source);
   const id = hash(bytes);
@@ -60,7 +67,7 @@ async function kitPackage(source, refresh, env = process.env, options = {}) {
     if (!declaresKit(pkg, source.name) || `v${metadata.version}` !== tag || releaseRepository(metadata) !== source.repository ||
         !fs.existsSync(path.join(pkg, 'scripts/ship-kit.cjs'))) throw new Error('kit archive identity or entry point mismatch');
     const inventory = files(pkg);
-    const receipt = { ...source, id, tag, files: inventory };
+    const receipt = { ...cacheIdentity(source), id, tag, files: inventory };
     if (options.envelope) envelope(pkg, receipt);
     if (options.transient) {
       const result = envelope(pkg, receipt, () => fs.rmSync(temporary, { recursive: true, force: true }));
@@ -82,7 +89,7 @@ async function kitPackage(source, refresh, env = process.env, options = {}) {
         fs.renameSync(stage, generation);
       } else if (JSON.stringify(Object.entries(files(path.join(generation, 'package'))).sort()) !== JSON.stringify(Object.entries(inventory).sort()))
         throw new Error('foreign kit cache generation; kept');
-      const receipt = { ...source, id, tag, files: inventory };
+      const receipt = { ...cacheIdentity(source), id, tag, files: inventory };
       // Cache activation is non-destructive. Failed writes leave existing generations intact.
       const next = path.join(root, 'cache-next.json');
       if (fs.existsSync(next)) throw new Error('interrupted cache activation; inspect cache-next.json');

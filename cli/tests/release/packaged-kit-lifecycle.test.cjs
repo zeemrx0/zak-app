@@ -11,9 +11,10 @@ const ROOT = path.resolve(__dirname, '../..');
 const REPOSITORY = 'fixture-owner/kit-8173';
 const TOKEN = 'fixture-account-token-8173';
 const NO_SOURCE = 'add a kit source: zak kit source add <path>';
-// A fake kit repository with one kit folder `name`. Its installer writes one lock for the --source-name zak passes.
-function fakeKit(dir, name) {
-  writeKit(dir, { name: `${name}-repo`, kits: [name], version: '9.0.0', repository: `https://github.com/${REPOSITORY}.git` });
+// A fake kit repository with the kit folders `kits` (default: one, `name`). Its installer writes one lock for the
+// --source-name zak passes.
+function fakeKit(dir, name, kits = [name]) {
+  writeKit(dir, { name: `${name}-repo`, kits, version: '9.0.0', repository: `https://github.com/${REPOSITORY}.git` });
   fs.copyFileSync(path.join(ROOT, 'src/zak/kit-target-locator.js'), path.join(dir, 'target-locator.js'));
   fs.writeFileSync(path.join(dir, 'scripts/ship-kit.cjs'), `
 const fs=require('node:fs'),a=process.argv.slice(2);
@@ -123,6 +124,29 @@ test('two sources share one host with their own pins and locks, and uninstalling
   assert.equal((await f.zak('source', 'remove', 'alpha-kit')).code, 0);
   assert.equal((await f.command('uninstall', ['--source', 'beta-kit'])).code, 0);
   assert.equal(receipts(f).length, 0); assert.equal(fs.existsSync(locks[1]), false);
+});
+// Names in `dir`, so a test can count cache entries and generations.
+const entries = dir => fs.existsSync(dir) ? fs.readdirSync(dir) : [];
+test('kit sources of one installer share one cache entry that outlives uninstalling one of them', { timeout: 120000 }, async t => {
+  const f = fixture(t);
+  fakeKit(path.join(f.root, 'shared'), 'one-kit', ['one-kit', 'two-kit']);
+  const folders = ['one-kit', 'two-kit'].map(name => kitDir(path.join(f.root, 'shared'), name));
+  const added = await f.zak('source', 'add', ...folders); assert.equal(added.code, 0, added.output);
+  for (const name of ['one-kit', 'two-kit']) {
+    const result = await f.command('install', ['--source', name]); assert.equal(result.code, 0, result.output);
+  }
+  const keys = entries(f.cache);
+  assert.equal(keys.length, 1, 'one cache entry per installer root');
+  const channel = path.join(f.cache, keys[0], 'stable');
+  const generations = () => entries(channel).filter(name => /^[a-f0-9]{64}$/.test(name));
+  assert.equal(generations().length, 1, 'one packed copy for both sources');
+  const pins = receipts(f).map(name => JSON.parse(fs.readFileSync(path.join(f.state, name))));
+  assert.deepEqual(pins.map(pin => pin.source.name).sort(), ['one-kit', 'two-kit']);
+  assert.equal(new Set(pins.map(pin => pin.snapshot.id)).size, 1);
+  assert.equal((await f.command('uninstall', ['--source', 'one-kit'])).code, 0);
+  assert.deepEqual(entries(f.cache), keys); assert.equal(generations().length, 1);
+  assert.equal((await f.command('check', ['--source', 'two-kit'])).code, 0);
+  assert.equal((await f.command('uninstall', ['--source', 'two-kit'])).code, 0);
 });
 test('a former single-source setting or tier-based lock stops the lifecycle with an instruction', { timeout: 90000 }, async t => {
   const f = fixture(t);

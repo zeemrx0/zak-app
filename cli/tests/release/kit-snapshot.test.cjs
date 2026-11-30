@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { cacheRoot } = require('../../src/zak/kit-cache');
 const { localSource } = require('../../src/zak/kit-local-source');
-const { writeKit, kitDir } = require('../kit-fixture.cjs');
+const { writeKit, writeKitFolder, kitDir } = require('../kit-fixture.cjs');
 const { kitSnapshot, pinnedSnapshot } = require('../../src/zak/kit-snapshot');
 function fixture(t, protocol = 2) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zak-snapshot-')));
@@ -48,4 +48,18 @@ test('protocol-incompatible kits fail before persistent cache mutation', t => {
   const f = fixture(t, 1);
   assert.throws(() => localSource(f.kit), /control protocol 1; zak requires 2/);
   assert.equal(fs.existsSync(path.join(f.state.HOME, '.local/share/zak-kit-cache')), false);
+});
+test('kit sources of one installer share one cache entry, refreshed once when the installer changes', async t => {
+  const f = fixture(t);
+  const other = localSource(writeKitFolder(path.join(f.root, 'kit/kits/unity'), 'unity'));
+  assert.equal(cacheRoot(other, f.state), cacheRoot(f.source, f.state));
+  const first = await kitSnapshot(f.source, {}, f.state), second = await kitSnapshot(other, {}, f.state);
+  assert.equal(second.pkg, first.pkg);
+  fs.writeFileSync(path.join(f.root, 'kit/kits/unity/notes.md'), 'changed');
+  const changed = await kitSnapshot(other, {}, f.state), again = await kitSnapshot(f.source, {}, f.state);
+  assert.notEqual(changed.snapshot.id, first.snapshot.id);
+  assert.equal(again.pkg, changed.pkg);
+  const generations = fs.readdirSync(cacheRoot(f.source, f.state)).filter(name => /^[a-f0-9]{64}$/.test(name));
+  assert.equal(generations.length, 2);
+  assert.ok(pinnedSnapshot({ source: other, snapshot: first.snapshot }, f.state).pkg);
 });
