@@ -71,12 +71,16 @@
     const { hostId, hostLabel, checked, locked, expanded } = ctx;
     const root = el("div", { class: "tree", role: "group", "aria-label": `Items on ${hostLabel}` });
     const countOf = (ids) => ids.filter((id) => checked.has(id)).length;
-    const nodeRow = (node, depth, name, label, note) => {
+    // `trail` has one flag per level below the source row: whether that level's row has later siblings. Its length is the row's depth; the last flag is the row's own.
+    const guides = (trail) =>
+      trail.map((later, i) => el("span", { class: "tree-guide" + (i === trail.length - 1 ? (later ? " tee" : " end") : later ? " pass" : ""), "aria-hidden": "true" }));
+    const nodeRow = (node, trail, name, label, note) => {
       const state = T.nodeState(node.ids, checked);
       const open = expanded.has(node.key);
       return el(
         "div",
-        { class: `tree-row node depth-${depth}` },
+        { class: "tree-row node" },
+        ...guides(trail),
         disclosure(hostId, node.key, name, open, ctx.onExpand),
         el(
           "label",
@@ -99,23 +103,26 @@
     // A source row that stands for its only kit has the kinds right under it, without a repeated kit row.
     const addKits = (source, flat) => {
       const base = ctx.showSources && !flat ? 1 : 0;
-      for (const kit of source.kits) {
+      source.kits.forEach((kit, ki) => {
+        const kitTrail = base ? [ki < source.kits.length - 1] : [];
         if (!flat) {
-          root.append(nodeRow(kit, base, kit.name, `${kit.name} from ${source.source} on ${hostLabel}`, kit.description));
-          if (!expanded.has(kit.key)) continue;
+          root.append(nodeRow(kit, kitTrail, kit.name, `${kit.name} from ${source.source} on ${hostLabel}`, kit.description));
+          if (!expanded.has(kit.key)) return;
         }
-        for (const kind of kit.kinds) {
-          root.append(nodeRow(kind, base + 1, kind.name, `${kind.name} in ${kit.name} from ${source.source} on ${hostLabel}`));
-          if (!expanded.has(kind.key)) continue;
-          for (const item of kind.items) {
+        kit.kinds.forEach((kind, ni) => {
+          const kindTrail = [...kitTrail, ni < kit.kinds.length - 1];
+          root.append(nodeRow(kind, kindTrail, kind.name, `${kind.name} in ${kit.name} from ${source.source} on ${hostLabel}`));
+          if (!expanded.has(kind.key)) return;
+          kind.items.forEach((item, ii) => {
             const requirers = locked.get(item.id);
             const isLocked = !!requirers && requirers.length > 0;
             const list = isLocked ? requirers.join(", ") : "";
             root.append(
               el(
                 "div",
-                { class: `tree-row item depth-${base + 2}` + (isLocked ? " locked" : "") },
-                el("span", { class: "mark", hidden: !ctx.changed(item.id), title: "Not applied yet" }),
+                { class: "tree-row item" + (isLocked ? " locked" : "") },
+                ...guides([...kindTrail, ii < kind.items.length - 1]),
+                el("span", { class: "tree-slot" }, el("span", { class: "mark", hidden: !ctx.changed(item.id), title: "Not applied yet" })),
                 el(
                   "label",
                   { class: "tree-label", title: isLocked ? `Required by ${list}` : "" },
@@ -133,9 +140,9 @@
                 isLocked ? el("span", { class: "muted tree-required", text: `required by ${list}`, title: `Required by ${list}` }) : null
               )
             );
-          }
-        }
-      }
+          });
+        });
+      });
     };
     for (const source of ctx.tree) {
       const flat = ctx.showSources && source.kits.length === 1;
@@ -144,7 +151,7 @@
         const name = only ? only.name : source.source;
         const version = source.version ? `v${source.version}` : "";
         const note = only ? [version, only.description].filter(Boolean).join(" · ") : version;
-        root.append(nodeRow(source, 0, name, `${name} on ${hostLabel}`, note));
+        root.append(nodeRow(source, [], name, `${name} on ${hostLabel}`, note));
         if (!expanded.has(source.key)) continue;
       }
       addKits(source, flat);
