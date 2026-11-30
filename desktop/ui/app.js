@@ -98,6 +98,8 @@
     }
   }
 
+  document.querySelector(".sidebar").append(zak.resizer({ varName: "--sidebar-w", min: 160, max: 400, def: 220, key: "zak.sidebar-w", grow: 1, label: "Resize sidebar" }));
+
   // Up and Down move the selection through the sidebar items.
   $("nav").addEventListener("keydown", (e) => {
     if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;

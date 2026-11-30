@@ -44,8 +44,8 @@ shows the `zak` and `node` versions. Click it for the tool paths and whether the
   then refreshes the lock data and checks again. The same sheet type confirms every other change in the app.
 - **Projects.** "Add Project…" opens the folder picker. Projects persist between runs. "Remove from List…" under
   More forgets a project and does not uninstall anything.
-- **Agent Models.** A table of every known agent with Source, Inherit and Model. Each model in the chain carries its own effort, shown as `provider/id · effort`.
-  Select a row to edit its model chain (order, add, remove, and an effort for each model) and inherit in the inspector. A model with no stored effort shows the effort inherited from a legacy alias-level setting, else medium, and every save writes an explicit effort for each model. The page refreshes when the window regains focus: it reloads the state when there are no unsaved edits, and only re-runs the preview when there are. The Active model picker
+- **Agent Models.** A table of every known agent with Inherit and Model; the inspector shows each agent's sources. Each model in the chain carries its own effort, shown as `provider/id · effort`.
+  Select a row to edit its model chain (one line per model: drag the grip or press Alt+Up/Down on it to reorder, pick the model and its effort, remove) and inherit in the inspector. A model with no stored effort shows the effort inherited from a legacy alias-level setting, else medium, and every save writes an explicit effort for each model. The page refreshes when the window regains focus: it reloads the state when there are no unsaved edits, and only re-runs the preview when there are. The Active model picker
   pins which entry of the chain the router tries first, and the rest of the chain is the fallback (then the
   entries before it); "Automatic" leaves it unset, and it is not inherited. Edits stay local
   until "Save N changes". The save sends only changed aliases with the loaded file hash. A 422 shows the
@@ -53,6 +53,7 @@ shows the `zak` and `node` versions. Click it for the tool paths and whether the
   sheet, which lists each changed agent as before → after (model chain with each model's effort, active, inherit; removals in red). The
   validator's 409 and 422 answers appear inside that sheet. If Node.js or the `z-delegate` helper is missing,
   the page says what to install.
+- **Resizable panes.** Drag the inner edge of the sidebar or the Agent Models inspector, or focus it and use the arrow keys. Widths persist between runs.
 - **Templates.** Edits the six `z-unity-setup` templates (gitignore, git exclude, the two gitattributes blocks,
   `default-layout.json`, `fork-settings.json`) through the kit's `templates.cjs`. The left list shows each template
   with an "Edited" badge when you have an override. Select one to edit it in a monospace editor. Edits stay local

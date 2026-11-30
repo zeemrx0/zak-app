@@ -2,7 +2,7 @@
 
 All notable changes to zak-app are documented here.
 
-## [0.6.0] - 2026-11-29
+## [0.6.0] - 2026-11-30
 
 ### Breaking
 
@@ -14,3 +14,5 @@ All notable changes to zak-app are documented here.
 - Treat each kit folder that holds `z-kit.json` as one kit source named by its `id`. `zak kit source add` refuses a repository root and lists its kit folders, refuses a name that is already registered, and accepts several folders: it adds each valid one, reports each failure with its path and exits 1 if any failed. zak runs the kit's installer with `--source-name <id>`, so each kit has its own lock and Codex markers, and `install` without `--kit` installs that kit. Requires z-agent-kit 0.10.0 or later.
 - Kit sources from one installer share one packed and cached copy of it, keyed by the installer folder. A change to the installer adds one new copy that every source then reuses. Uninstalling one source keeps the copy that others use.
 - The desktop folder picker allows several folders. The confirm sheet adds each folder and shows per-folder errors; folders that were added stay added. A source row in the host tree stands for its one kit, without a repeated kit row.
+- Agent Models: move each agent's sources from a table column to the inspector. Show each chain model on one line with a model picker, and reorder by dragging its grip or with Alt+Up/Down.
+- Make the sidebar and the Agent Models inspector resizable. Widths persist between runs.

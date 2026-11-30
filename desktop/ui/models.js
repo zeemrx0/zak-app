@@ -5,6 +5,7 @@
 (function () {
   const { el, icon, invoke, errText, plural } = zak;
 
+  const CUSTOM = "__custom__";
   const MODEL_RE = /^[a-z0-9][a-z0-9._:-]*\/[a-z0-9][a-z0-9._:-]*$/;
   const SOURCE_LABELS = { claude: "Claude", "claude-project": "Claude", codex: "Codex", "codex-project": "Codex", builtin: "Built-in", config: "Config only" };
 
@@ -177,10 +178,7 @@
       M.chains = {};
       M.chainError = errText(e);
     }
-    if (ui && ui.root.isConnected) {
-      M.names.forEach(paintRow);
-      paintInspectorChain();
-    }
+    if (ui && ui.root.isConnected) M.names.forEach(paintRow);
   }
 
   // ---- table ----
@@ -252,7 +250,6 @@
         "tr",
         { tabindex: "0", "aria-selected": String(n === M.sel), class: "row" },
         el("th", { scope: "row", class: "agent" }, mark, el("span", { text: n })),
-        el("td", { class: "muted", text: sourceText(n), title: (M.sources[n] || []).join(", ") }),
         inherit,
         model
       );
@@ -285,7 +282,7 @@
     }
     const r = M.rows[name];
     const eff = effective(name);
-    box.append(el("h2", { class: "inspector-title", text: name }), el("p", { class: "muted small", text: sourceText(name) }));
+    box.append(el("h2", { class: "inspector-title", text: name }), el("h3", { text: "Source" }), el("p", { class: "small source-line", text: sourceText(name) }));
 
     // model chain
     const chain = el("ol", { class: "chain" });
@@ -296,26 +293,37 @@
       const sel = el("select", { class: "field chain-effort", "aria-label": `Effort for ${m.id}`, "data-key": `eff${i}` }, ...efforts.map((x) => el("option", { value: x, text: x })));
       sel.value = cur;
       sel.addEventListener("change", () => edit(name, () => (m.thinking = sel.value), `eff${i}`));
-      chain.append(
-        el(
-          "li",
-          { class: "chain-item" },
-          el("span", { class: "mono id", text: m.id, title: m.id }),
-          el("div", { class: "chain-row2" },
-            sel,
-            el("span", { class: "chain-actions" },
-              iconBtn("up", "Move up", i === 0, () => move(name, i, -1), `up${i}`),
-              iconBtn("down", "Move down", i === r.model.length - 1, () => move(name, i, 1), `down${i}`),
-              iconBtn("x", "Remove", false, () => removeModel(name, i), `rm${i}`)
-            )
-          )
+      const ids = [m.id, ...(M.data.models || []).filter((x) => x !== m.id && !r.model.some((e) => e.id === x))];
+      const idSel = el("select", { class: "field mono", "aria-label": `Model ${i + 1}`, title: m.id, "data-key": `id${i}` }, ...ids.map((x) => el("option", { value: x, text: x })));
+      idSel.value = m.id;
+      idSel.addEventListener("change", () =>
+        edit(
+          name,
+          () => {
+            if (r.active === m.id) r.active = idSel.value;
+            m.id = idSel.value;
+          },
+          `id${i}`
         )
       );
+      const grip = el("span", { class: "grip", role: "button", tabindex: "0", title: "Drag to reorder (Alt+Up or Alt+Down)", "aria-label": `Reorder ${m.id}. Alt+Up or Alt+Down moves it.`, "data-key": `grip${i}` }, icon("grip"));
+      const li = el("li", { class: "chain-item" }, grip, idSel, sel, iconBtn("x", "Remove", false, () => removeModel(name, i), `rm${i}`));
+      grip.addEventListener("keydown", (e) => {
+        if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
+        e.preventDefault();
+        move(name, i, e.key === "ArrowUp" ? -1 : 1);
+      });
+      dragReorder(grip, li, chain, (to) => move(name, i, to - i));
+      chain.append(li);
     });
     const known = (M.data.models || []).filter((m) => !r.model.some((e) => e.id === m));
-    const pick = el("select", { class: "field", "aria-label": "Add a known model", "data-key": "pick" }, el("option", { value: "", text: "Add known model…" }), ...known.map((m) => el("option", { value: m, text: m })));
+    const pick = el("select", { class: "field", "aria-label": "Add a model", "data-key": "pick" }, el("option", { value: "", text: "Add model…" }), ...known.map((m) => el("option", { value: m, text: m })), el("option", { value: CUSTOM, text: "Custom model…" }));
     pick.addEventListener("change", () => {
-      if (pick.value) addModel(name, pick.value, "pick");
+      if (pick.value === CUSTOM) {
+        pick.value = "";
+        customRow.hidden = false;
+        free.focus();
+      } else if (pick.value) addModel(name, pick.value, "pick");
     });
     const free = el("input", { class: "field mono", type: "text", placeholder: "provider/model-id", "aria-label": "Custom model id", autocomplete: "off", spellcheck: "false", "data-key": "free" });
     const err = el("p", { class: "field-error", role: "alert", hidden: true });
@@ -338,13 +346,20 @@
       if (e.key === "Enter") {
         e.preventDefault();
         addFree();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        customRow.hidden = true;
+        err.hidden = true;
+        pick.focus();
       }
     });
+    const customRow = el("div", { class: "inline", hidden: true }, free, el("button", { class: "btn", type: "button", text: "Add", on: { click: addFree } }));
     box.append(
       el("h3", { text: "Model chain" }),
       r.model.length ? chain : el("p", { class: "muted small", text: eff.model ? `No model set. Inherits ${eff.model.map((e) => `${e.id} · ${effort(M.rows, eff.modelFrom, e)}`).join(", ")} from ${eff.modelFrom}.` : "No model set." }),
       pick,
-      el("div", { class: "inline" }, free, el("button", { class: "btn", type: "button", text: "Add", on: { click: addFree } })),
+      customRow,
       err
     );
 
@@ -364,11 +379,6 @@
     inhSel.addEventListener("change", () => edit(name, () => (r.inherit = inhSel.value), "inherit"));
     box.append(el("h3", {}, el("label", { for: "ins-inherit", text: "Inherit" })), inhSel);
 
-    // preference order
-    ui.insChain = el("div", { class: "pref-detail" });
-    box.append(el("h3", { text: "Preference order" }), ui.insChain);
-    paintInspectorChain();
-
     box.append(
       el("div", { class: "inspector-foot" }, el("button", { class: "btn", type: "button", text: "Clear alias", disabled: isEmpty(r), "data-key": "clear", on: { click: () => edit(name, () => Object.assign(r, emptyRow()), "pick") } }))
     );
@@ -378,25 +388,55 @@
     }
   }
 
-  function paintInspectorChain() {
-    if (!ui || !ui.insChain || !M.sel) return;
-    ui.insChain.replaceChildren();
-    const r = M.chains[M.sel];
-    if (M.chainError) return ui.insChain.append(el("p", { class: "bad small", text: M.chainError }));
-    if (!r) return ui.insChain.append(el("p", { class: "muted small", text: "Checking models…" }));
-    if (r.error) return ui.insChain.append(el("p", { class: "bad small", text: String(r.error) }));
-    if (!r.chain.length) return ui.insChain.append(el("p", { class: "muted small", text: "No models set." }));
-    const list = el("ol", { class: "pref-list" });
-    r.chain.forEach((x) => {
-      const item = el("li", { class: "small" }, el("span", { class: x.ok ? "mono" : "mono bad", text: `${x.model} · ${x.effort}` }));
-      if (!x.ok) item.append(el("span", { class: "muted block", text: `Cannot run: ${(x.reasons || []).join("; ")}` }));
-      list.append(item);
-    });
-    ui.insChain.append(list, el("p", { class: "muted small", text: "The orchestrator picks the route when it spawns the agent." }));
-  }
-
   function iconBtn(name, label, disabled, onClick, key) {
     return el("button", { class: "icon-btn", type: "button", "aria-label": label, title: label, disabled, "data-key": key, on: { click: onClick } }, icon(name));
+  }
+
+  // Pointer-based reorder: the row follows the pointer inside the list, and releasing commits the new index.
+  // Escape or a cancelled pointer puts the row back.
+  function dragReorder(grip, li, list, commit) {
+    let from = -1;
+    const stop = () => {
+      from = -1;
+      li.classList.remove("dragging");
+    };
+    grip.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      from = [...list.children].indexOf(li);
+      grip.setPointerCapture(e.pointerId);
+      li.classList.add("dragging");
+      e.preventDefault();
+    });
+    grip.addEventListener("pointermove", (e) => {
+      if (from < 0) return;
+      const others = [...list.children].filter((x) => x !== li);
+      const before = others.find((x) => {
+        const b = x.getBoundingClientRect();
+        return e.clientY < b.top + b.height / 2;
+      });
+      if (before) {
+        if (li.nextElementSibling !== before) list.insertBefore(li, before);
+      } else if (list.lastElementChild !== li) list.append(li);
+    });
+    grip.addEventListener("pointerup", () => {
+      if (from < 0) return;
+      const to = [...list.children].indexOf(li);
+      const start = from;
+      stop();
+      if (to !== start) commit(to);
+    });
+    grip.addEventListener("pointercancel", () => {
+      if (from < 0) return;
+      const ref = [...list.children].filter((x) => x !== li)[from] || null;
+      list.insertBefore(li, ref);
+      stop();
+    });
+    grip.addEventListener("keydown", (e) => {
+      if (e.key !== "Escape" || from < 0) return;
+      const ref = [...list.children].filter((x) => x !== li)[from] || null;
+      list.insertBefore(li, ref);
+      stop();
+    });
   }
 
   function edit(name, mutate, focusKey) {
@@ -408,7 +448,9 @@
   }
   function move(name, i, d) {
     const m = M.rows[name].model;
-    edit(name, () => m.splice(i + d, 0, m.splice(i, 1)[0]), d < 0 ? `up${Math.max(i - 1, 0)}` : `down${i + 1}`);
+    const to = i + d;
+    if (to < 0 || to >= m.length || !d) return;
+    edit(name, () => m.splice(to, 0, m.splice(i, 1)[0]), `grip${to}`);
   }
   const removeModel = (name, i) =>
     edit(
@@ -547,6 +589,7 @@
     const ready = M.status === "ready";
     ui.main.hidden = !ready;
     ui.inspector.hidden = !ready;
+    ui.resizer.hidden = !ready;
     ui.state.hidden = ready;
     ui.search.disabled = !ready;
     ui.segButtons.forEach((b) => (b.disabled = !ready));
@@ -597,13 +640,14 @@
     const table = el(
       "table",
       { class: "table models-table" },
-      el("thead", {}, el("tr", {}, ...["Agent", "Source", "Inherit", "Model"].map((t) => el("th", { scope: "col", text: t })))),
+      el("thead", {}, el("tr", {}, ...["Agent", "Inherit", "Model"].map((t) => el("th", { scope: "col", text: t })))),
       tbody
     );
     const banner = el("div", { class: "banner-slot" });
     const main = el("div", { class: "models-main" }, banner, el("div", { class: "group table-scroll" }, table, emptyEl));
     const inspector = el("aside", { class: "inspector", "aria-label": "Inspector" });
     const state = el("div", { class: "empty" });
+    const resizer = zak.resizer({ varName: "--inspector-w", min: 240, max: 560, def: 300, key: "zak.inspector-w", grow: -1, label: "Resize inspector" });
 
     container.append(
       el(
@@ -612,9 +656,9 @@
         el("div", { class: "titles", "data-tauri-drag-region": true }, el("h1", { text: "Agent Models" })),
         el("div", { class: "actions" }, el("span", { class: "search-wrap" }, icon("search"), search), seg, revertBtn, saveBtn)
       ),
-      el("div", { class: "models-body" }, state, main, inspector)
+      el("div", { class: "models-body" }, state, main, inspector, resizer)
     );
-    ui = { root: container, search, segButtons, revert: revertBtn, save: saveBtn, tbody, empty: emptyEl, banner, main, inspector, state, rowRefs: {}, insChain: null };
+    ui = { root: container, resizer, search, segButtons, revert: revertBtn, save: saveBtn, tbody, empty: emptyEl, banner, main, inspector, state, rowRefs: {} };
     if (M.status === "idle") load(false);
     else paintPage();
   }

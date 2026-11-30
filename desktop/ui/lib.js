@@ -20,6 +20,7 @@ window.zak = {
     x: "M4 4l8 8M12 4l-8 8",
     up: "M8 13V3M4 7l4-4 4 4",
     down: "M8 3v10M4 9l4 4 4-4",
+    grip: "M6 3.5v.01M10 3.5v.01M6 8v.01M10 8v.01M6 12.5v.01M10 12.5v.01",
     search: "M7 12a5 5 0 1 1 0-10 5 5 0 0 1 0 10zM10.8 10.8L14 14",
   };
 
@@ -51,6 +52,65 @@ window.zak = {
     return node;
   };
   const el = zak.el;
+
+  // A thin vertical drag handle that resizes a pane through a CSS variable on <html>.
+  // opts: { varName, min, max, def, key, grow: 1 when dragging right widens the pane, -1 when it narrows it, label }.
+  // The width is clamped, restored from localStorage and saved when a drag or key press ends.
+  zak.resizer = function (opts) {
+    const { varName, min, max, def, key, grow, label } = opts;
+    const root = document.documentElement;
+    const clamp = (w) => Math.min(max, Math.max(min, Math.round(w)));
+    const current = () => parseFloat(root.style.getPropertyValue(varName)) || def;
+    const handle = el("div", { class: "resizer " + (grow > 0 ? "edge-right" : "edge-left"), role: "separator", "aria-orientation": "vertical", "aria-label": label, tabindex: "0", "aria-valuemin": min, "aria-valuemax": max });
+    const apply = (w) => {
+      const v = clamp(w);
+      root.style.setProperty(varName, v + "px");
+      handle.setAttribute("aria-valuenow", String(v));
+      return v;
+    };
+    const save = () => {
+      try {
+        localStorage.setItem(key, String(current()));
+      } catch (e) {
+        /* storage can be blocked; the width then lasts for this session only */
+      }
+    };
+    let stored = NaN;
+    try {
+      stored = parseFloat(localStorage.getItem(key));
+    } catch (e) {
+      /* ignore */
+    }
+    apply(Number.isFinite(stored) ? stored : def);
+    let start = null;
+    handle.addEventListener("pointerdown", (e) => {
+      if (e.button !== 0) return;
+      start = { x: e.clientX, w: current() };
+      handle.setPointerCapture(e.pointerId);
+      handle.classList.add("dragging");
+      document.body.classList.add("resizing");
+      e.preventDefault();
+    });
+    handle.addEventListener("pointermove", (e) => {
+      if (start) apply(start.w + (e.clientX - start.x) * grow);
+    });
+    const end = () => {
+      if (!start) return;
+      start = null;
+      handle.classList.remove("dragging");
+      document.body.classList.remove("resizing");
+      save();
+    };
+    handle.addEventListener("pointerup", end);
+    handle.addEventListener("pointercancel", end);
+    handle.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      e.preventDefault();
+      apply(current() + (e.key === "ArrowRight" ? 1 : -1) * grow * (e.shiftKey ? 48 : 16));
+      save();
+    });
+    return handle;
+  };
 
   zak.invoke = function (cmd, args) {
     const t = window.__TAURI__;
