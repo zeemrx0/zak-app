@@ -76,7 +76,7 @@ test('update alias preserves kit update dispatch, validation, help, and exit cod
   }
   assert.equal(calls.length, dispatched);
   assert.match(HELP, /zak update \[options\]/);
-  assert.match(HELP, /zak kit source add \[<path>\]/);
+  assert.match(HELP, /zak kit source add \[<path>\.\.\.\]/);
   assert.doesNotMatch(HELP, /public|private|--transport/);
 });
 test('CLI install is byte-idempotent and self-uninstall leaves kit files', t => {

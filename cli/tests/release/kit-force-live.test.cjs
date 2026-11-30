@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { kitLifecycle } = require('../../src/zak/kit-lifecycle');
 const { resolveTarget } = require('../../src/zak/kit-target-locator');
+// ZAK_TARGET_KIT_SOURCE is a kit repository root; its kits/general folder is the registered source.
 const KIT = process.env.ZAK_TARGET_KIT_SOURCE;
 for (const host of ['codex', 'claude']) for (const scope of ['project', 'global'])
 test(`zak force policy restores and removes edited ${host} ${scope} files`, { skip: !KIT }, async t => {
@@ -14,13 +15,14 @@ test(`zak force policy restores and removes edited ${host} ${scope} files`, { sk
   fs.mkdirSync(home); fs.mkdirSync(project);
   const env = { ...process.env, HOME: home };
   for (const key of ['XDG_DATA_HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR']) delete env[key];
-  const descriptor = resolveTarget({ host, scope, project, env, source: 'z-agent-kit' });
-  const source = { name: 'z-agent-kit', repository: 'fixture/kit', distribution: 'local', transport: 'local', channel: 'stable', path: KIT };
+  const descriptor = resolveTarget({ host, scope, project, env, source: 'general' });
+  const folder = path.join(KIT, 'kits/general');
+  const source = { name: 'general', repository: 'fixture/kit', distribution: 'local', transport: 'local', channel: 'stable', path: folder };
   const handle = { pkg: KIT, snapshot: { id: 'a'.repeat(64), tag: 'v1.0.0', files: {} }, cleanup() {} };
   let pin;
   const deps = {
     readPin: () => pin, writePin: value => { pin = value; }, removePin: () => { pin = undefined; },
-    lockSources: () => () => {}, requireSources: () => [{ name: 'z-agent-kit', kind: 'local', path: KIT }], localSource: () => source,
+    lockSources: () => () => {}, requireSources: () => [{ name: 'general', kind: 'local', path: folder }], localSource: () => source,
     kitSnapshot: () => handle, pinnedSnapshot: () => handle,
   };
   const args = [scope === 'global' ? '-g' : project, '--target', host, '--kit', 'general', '--json'];

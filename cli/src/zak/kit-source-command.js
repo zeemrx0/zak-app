@@ -2,12 +2,13 @@ const path = require('node:path');
 const ui = require('./cli-ui');
 const { readKit, defaultLocalPath } = require('./kit-local-source');
 const { readSources, addSource, removeSource } = require('./kit-sources');
-const USAGE = 'usage: zak kit source list [--json] | add [<path>] | remove <name>';
+const USAGE = 'usage: zak kit source list [--json] | add [<path>...] | remove <name>';
 // Reads one registered folder without packing it. A folder that no longer validates keeps its entry with an error.
 function describe(entry, deps) {
   try {
-    const { metadata, kits } = deps.readKit(entry.path);
-    return { name: entry.name, path: entry.path, version: String(metadata.version), kits, error: null };
+    const { metadata, kit } = deps.readKit(entry.path);
+    if (kit.id !== entry.name) throw new Error(`the folder now declares id ${kit.id}; remove and add it again`);
+    return { name: entry.name, path: entry.path, version: String(metadata.version), kits: [kit], error: null };
   } catch (error) { return { name: entry.name, path: entry.path, version: null, kits: [], error: error.message }; }
 }
 function list(args, env, deps) {
@@ -17,22 +18,40 @@ function list(args, env, deps) {
   if (!sources.length) { ui.info('Kit sources: not set; add one with zak kit source add <path>', { plain: true }); return 0; }
   for (const source of sources) {
     ui.info(source.error ? `${source.name}  ${source.path}  error: ${source.error}`
-      : `${source.name}  ${source.path}  v${source.version}  kits: ${source.kits.map(kit => kit.id).join(', ')}`, { plain: true });
+      : `${source.name}  ${source.path}  v${source.version}  ${source.kits[0].name}`, { plain: true });
   }
   return 0;
 }
+// Adds every path that is a valid kit folder. One path fails with its error; with several, each failure is
+// reported against its path, the others stay added, and the exit code is 1.
 async function add(args, env, deps) {
-  if (args.length > 1 || args[0] !== undefined && (!args[0] || args[0].startsWith('-'))) throw new Error(USAGE);
-  let chosen = args[0];
-  if (chosen === undefined) {
+  if (args.some(arg => !arg || arg.startsWith('-'))) throw new Error(USAGE);
+  let chosen = args;
+  if (!chosen.length) {
     if (!deps.tty) throw new Error(USAGE);
-    chosen = await deps.prompt().promptKitPath({ initialValue: deps.defaultLocalPath(deps.cwd),
+    const answer = await deps.prompt().promptKitPath({ initialValue: deps.defaultLocalPath(deps.cwd),
       validate(input) { try { deps.readKit(path.resolve(deps.cwd, input || '')); } catch (error) { return error.message; } } });
-    if (chosen === null) return 130;
+    if (answer === null) return 130;
+    chosen = [answer];
   }
-  const entry = deps.addSource(path.resolve(deps.cwd, chosen), env);
-  ui.success(`Kit source ${entry.name} added: ${entry.path}`, { plain: !deps.tty });
-  return 0;
+  const plain = !deps.tty;
+  if (chosen.length === 1) {
+    const entry = deps.addSource(path.resolve(deps.cwd, chosen[0]), env);
+    ui.success(`Kit source ${entry.name} added: ${entry.path}`, { plain });
+    return 0;
+  }
+  let failed = 0;
+  for (const value of chosen) {
+    try {
+      const entry = deps.addSource(path.resolve(deps.cwd, value), env);
+      ui.success(`Kit source ${entry.name} added: ${entry.path}`, { plain });
+    } catch (error) {
+      failed++;
+      ui.error(`${value}: ${error.message}`, { plain });
+    }
+  }
+  if (failed) ui.error(`${failed} of ${chosen.length} kit folders were not added`, { plain });
+  return failed ? 1 : 0;
 }
 async function kitSourceCommand(args, env = process.env, dependencies = {}) {
   const deps = { readSources, addSource, removeSource, readKit, defaultLocalPath,

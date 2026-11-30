@@ -1,6 +1,6 @@
 "use strict";
 
-// Kit Sources page: the folders zak reads kits from. Lists them, adds a folder and removes a source. All kit
+// Kit Sources page: the kit folders zak installs from. Lists them, adds one or more folders and removes a source. All kit
 // logic stays in `zak kit source`; this page shows its JSON and its error messages.
 (function () {
   const { el, invoke, errText, plural } = zak;
@@ -14,7 +14,7 @@
       el(
         "div",
         { class: "toolbar", "data-tauri-drag-region": true },
-        el("div", { class: "titles", "data-tauri-drag-region": true }, el("h1", { text: "Kit Sources" }), el("p", { class: "sub", text: "Folders that hold kits, such as a clone of z-agent-kit." })),
+        el("div", { class: "titles", "data-tauri-drag-region": true }, el("h1", { text: "Kit Sources" }), el("p", { class: "sub", text: "Kit folders zak installs from, such as kits/general in a clone of z-agent-kit." })),
         el("div", { class: "actions" }, addBtn)
       ),
       body
@@ -38,28 +38,59 @@
     // The installs pages cache the kit items per location. Drop them so the next open reads the new list.
     const changed = () => zak.refreshInstalls();
 
+    // Adds every chosen folder on its own. Each row shows its outcome; added folders stay added when others fail.
     async function add() {
-      let path;
+      let paths;
       try {
-        path = await zak.pickFolder();
+        paths = await zak.pickFolders();
       } catch (e) {
         st.message = { kind: "error", text: errText(e) };
         return paint();
       }
-      if (!path) return;
+      if (!paths.length) return;
+      const rows = paths.map((path) => ({ path, state: el("span", { class: "pick-state muted", text: "Not added yet" }) }));
+      const list = el("ul", { class: "pick-list" }, ...rows.map((r) => el("li", { class: "pick-row" }, el("span", { class: "mono", text: r.path }), r.state)));
+      const intro = el(
+        "p",
+        {},
+        "Each folder must be a kit folder: it holds z-kit.json, such as kits/general in a z-agent-kit checkout. A repository root is not a kit folder. Each folder is added on its own, and any that zak rejects show its message."
+      );
+      let added = 0;
       const ctl = zak.sheet({
-        title: "Add this kit source?",
-        subtitle: path,
-        subtitleMono: true,
-        content: el("p", {}, "zak reads kits from this folder. The folder must be a kit source such as a z-agent-kit checkout. If zak rejects it, the sheet shows its message."),
-        confirm: { label: "Add Source" },
-        onConfirm: async () => {
-          await invoke("kit_source_add", { path });
+        title: paths.length === 1 ? "Add this kit folder?" : `Add ${plural(paths.length, "kit folder")}?`,
+        subtitle: paths.length === 1 ? paths[0] : "",
+        subtitleMono: paths.length === 1,
+        content: el("div", {}, intro, list),
+        confirm: { label: paths.length === 1 ? "Add Source" : "Add Sources" },
+        onConfirm: async (sheet) => {
+          let failed = 0;
+          for (const row of rows) {
+            row.state.className = "pick-state muted";
+            row.state.textContent = "Adding…";
+            try {
+              await invoke("kit_source_add", { path: row.path });
+              added++;
+              row.state.className = "pick-state ok";
+              row.state.textContent = "Added";
+            } catch (e) {
+              failed++;
+              row.state.className = "pick-state bad";
+              row.state.textContent = errText(e).replace(/^Error: /, "");
+            }
+          }
+          if (!failed) return;
+          sheet.setStatus(`${plural(failed, "folder")} of ${paths.length} not added.`, "error");
+          sheet.setCancelLabel("Close");
+          sheet.setConfirm({ label: "Done", run: () => {} });
+          return { stay: true };
         },
       });
       ctl.done.then(async (ok) => {
-        if (!ok || !live()) return;
-        st.message = { kind: "ok", text: "Kit source added." };
+        if (!(ok || added) || !live()) return;
+        const failed = paths.length - added;
+        st.message = failed
+          ? { kind: "error", text: `${plural(added, "kit source")} added; ${plural(failed, "folder")} not added.` }
+          : { kind: "ok", text: added === 1 ? "Kit source added." : `${plural(added, "kit source")} added.` };
         await load();
         changed();
       });
@@ -113,10 +144,10 @@
       if (st.message) body.append(zak.banner(st.message.kind, st.message.text));
       if (!st.sources.length) {
         return body.append(
-          el("div", { class: "empty" }, el("h2", { text: "No kit sources yet" }), el("p", { text: "Add the folder where you cloned a kit source, for example z-agent-kit." }), el("button", { class: "btn primary", type: "button", text: "Add Source…", on: { click: add } }))
+          el("div", { class: "empty" }, el("h2", { text: "No kit sources yet" }), el("p", { text: "Add one or more kit folders, for example kits/general and kits/unity in a clone of z-agent-kit." }), el("button", { class: "btn primary", type: "button", text: "Add Source…", on: { click: add } }))
         );
       }
-      const head = el("tr", {}, ...["Name", "Folder", "Version", "Kits", "Status", ""].map((t) => el("th", { scope: "col", text: t })));
+      const head = el("tr", {}, ...["Name", "Folder", "Version", "Kit", "Status", ""].map((t) => el("th", { scope: "col", text: t })));
       body.append(
         el("div", { class: "group" }, el("table", { class: "table sources-table" }, el("thead", {}, head), el("tbody", {}, ...st.sources.map(row)))),
         el("p", { class: "help", text: `${plural(st.sources.length, "source")}. A source that zak cannot read stays listed with its error until you remove it.` })

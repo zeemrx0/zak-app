@@ -14,7 +14,7 @@ function fixture(t, { protocol = 2, status = 0, stdout = '{"schema":2,"source":{
   const deps = {
     sources: [sources[0]],
     requireSources() { return deps.sources; },
-    localSource(p) { calls.local.push(p); if (p === '/broken') throw new Error('local kit folder not found: /broken'); return { distribution: 'local', path: p }; },
+    localSource(p) { calls.local.push(p); if (p === '/broken') throw new Error('local kit folder not found: /broken'); return { name: path.basename(p), distribution: 'local', path: p }; },
     kitSnapshot(source, options) { calls.snapshot.push(options); return { pkg: dir, snapshot: { tag: 'v1.2.3' }, cleanup() { calls.cleanup++; } }; },
     lockSources() { calls.locks++; },
     spawnSync(exe, args, options) { calls.spawn.push({ exe, args, options }); return { status, stdout, stderr: 'kit failed\n' }; },
@@ -35,7 +35,7 @@ test('inventory runs the kit read-only for a source and wraps its output', async
   assert.deepEqual(f.calls.snapshot, [{ readonly: true }]);
   assert.equal(f.calls.locks, 0); assert.equal(f.calls.cleanup, 1);
   const [{ args, options }] = f.calls.spawn;
-  assert.deepEqual(args.slice(1), [path.resolve('/project'), '--inventory', '--target', 'claude,codex', '--json']);
+  assert.deepEqual(args.slice(1), [path.resolve('/project'), '--source-name', 'alpha', '--inventory', '--target', 'claude,codex', '--json']);
   assert.match(args[0], /scripts[\\/]ship-kit\.cjs$/);
   assert.deepEqual(options.env, HOME);
   assert.deepEqual(JSON.parse(out.join('')), { schema: 2, scope: 'project',
@@ -45,7 +45,7 @@ test('inventory honors global scope and aggregates every registered source, keep
   const f = fixture(t), out = capture(t);
   f.deps.sources = [sources[0], { name: 'broken', kind: 'local', path: '/broken' }, sources[1]];
   assert.equal(await kitInventory(['--global', '--json'], HOME, f.deps), 0);
-  assert.deepEqual(f.calls.spawn[0].args.slice(1), ['--global', '--inventory', '--target', 'codex,claude', '--json']);
+  assert.deepEqual(f.calls.spawn[0].args.slice(1), ['--global', '--source-name', 'alpha', '--inventory', '--target', 'codex,claude', '--json']);
   const document = JSON.parse(out.join(''));
   assert.equal(document.scope, 'global');
   assert.deepEqual(document.sources.map(entry => entry.name), ['alpha', 'broken', 'beta']);

@@ -71,6 +71,15 @@ window.zak = {
     return typeof r === "string" ? r : null;
   };
 
+  // Several folders at once. Resolves to an array of paths, empty when the picker was cancelled.
+  zak.pickFolders = async function () {
+    const d = window.__TAURI__ && window.__TAURI__.dialog;
+    if (!d) throw new Error("The folder picker is not available.");
+    const r = await d.open({ directory: true, multiple: true });
+    const list = Array.isArray(r) ? r : typeof r === "string" ? [r] : [];
+    return [...new Set(list.filter((p) => typeof p === "string" && p))];
+  };
+
   zak.banner = function (kind, message, actions) {
     const body = el("div", { class: "banner-body" });
     if (Array.isArray(message)) {

@@ -95,7 +95,7 @@ test('--source is required when more than one source is registered and must name
 test('--source is consumed by zak and never forwarded to the kit', async t => {
   const f = fixture(t), calls = recordCalls(f);
   assert.equal(await f.run('install', [f.root, '--target', 'claude', '--source', NAME, '--kit', 'general']), 0);
-  assert.deepEqual(calls, [[f.root, '--kit', 'general', '--target', 'claude']]);
+  assert.deepEqual(calls, [[f.root, '--kit', 'general', '--source-name', NAME, '--target', 'claude']]);
   assert.throws(() => targetArgs(['--source']), /kit source name/);
   assert.throws(() => targetArgs(['--source', 'Bad_Name']), /kit source name/);
   assert.throws(() => targetArgs(['--source', 'a-kit', '--source', 'b-kit']), /only once/);
@@ -153,7 +153,7 @@ test('CLI-owned circular selection preserves apply flags in project and global s
       const args = [global ? '--global' : f.root, '--kit', 'general'];
       assert.equal(await f.run(operation, args), 0);
       assert.deepEqual(calls, [
-        { args: [...args, '--target', 'claude', ...(flag ? [flag, ...(['update', 'uninstall'].includes(operation) ? ['--force'] : [])] : [])], mode: 'apply' },
+        { args: [...args, '--source-name', NAME, '--target', 'claude', ...(flag ? [flag, ...(['update', 'uninstall'].includes(operation) ? ['--force'] : [])] : [])], mode: 'apply' },
       ]);
     }
   }
@@ -300,7 +300,7 @@ test('automatic update lists only installed hosts within the requested scope', a
     };
     const args = [scope === 'global' ? '--global' : f.root, '--kit', 'general', '--force'];
     assert.equal(await f.run('update', args), 0);
-    assert.deepEqual(calls, expected.map(host => [...args, '--target', host, '--update']));
+    assert.deepEqual(calls, expected.map(host => [...args, '--source-name', NAME, '--target', host, '--update']));
   }
 });
 test('empty update scope is a no-op without locking, prompting or fetching', async t => {
@@ -402,7 +402,7 @@ test('selection flags reach the kit unchanged before the target and operation fl
   f.deps.kitSnapshot = () => ({ pkg: selectionPackage(t, 2), snapshot, cleanup() {} });
   const calls = recordCalls(f);
   assert.equal(await f.run('update', [f.root, '--target', 'claude', '--select', 'a/skills/z-x,a/rules/z-y']), 0);
-  assert.deepEqual(calls, [[f.root, '--select', 'a/skills/z-x,a/rules/z-y', '--target', 'claude', '--update', '--force']]);
+  assert.deepEqual(calls, [[f.root, '--select', 'a/skills/z-x,a/rules/z-y', '--source-name', NAME, '--target', 'claude', '--update', '--force']]);
 });
 test('a kit without item selection is refused before any pin is written', async t => {
   for (const flags of [['--select', 'a/skills/z-x'], ['--no-follow']]) {
@@ -423,8 +423,8 @@ test('update on a source also updates a host that follows it, after the source',
   const calls = recordCalls(f);
   assert.equal(await f.run('update', [f.root, '--target', 'claude', '--select', 'a/skills/z-x', '--json']), 0);
   assert.deepEqual(calls, [
-    [f.root, '--select', 'a/skills/z-x', '--json', '--target', 'claude', '--update', '--force'],
-    [f.root, '--select', 'a/skills/z-x', '--json', '--follow', 'claude', '--target', 'codex', '--update', '--force']]);
+    [f.root, '--select', 'a/skills/z-x', '--json', '--source-name', NAME, '--target', 'claude', '--update', '--force'],
+    [f.root, '--select', 'a/skills/z-x', '--json', '--follow', 'claude', '--source-name', NAME, '--target', 'codex', '--update', '--force']]);
 });
 test('--no-follow on a source is not forwarded to the host that follows it', async t => {
   const f = fixture(t); f.pin(); follower(f);
@@ -432,16 +432,16 @@ test('--no-follow on a source is not forwarded to the host that follows it', asy
   const calls = recordCalls(f);
   assert.equal(await f.run('update', [f.root, '--target', 'claude', '--no-follow', '--json']), 0);
   assert.deepEqual(calls, [
-    [f.root, '--no-follow', '--json', '--target', 'claude', '--update', '--force'],
-    [f.root, '--json', '--follow', 'claude', '--target', 'codex', '--update', '--force']]);
+    [f.root, '--no-follow', '--json', '--source-name', NAME, '--target', 'claude', '--update', '--force'],
+    [f.root, '--json', '--follow', 'claude', '--source-name', NAME, '--target', 'codex', '--update', '--force']]);
 });
 test('check on a source checks a follower of an older kit without a follow flag', async t => {
   const f = fixture(t); f.pin(); follower(f);
   const calls = recordCalls(f);
   assert.equal(await f.run('check', [f.root, '--target', 'claude', '--json']), 0);
   assert.deepEqual(calls, [
-    [f.root, '--json', '--target', 'claude', '--check'],
-    [f.root, '--json', '--target', 'codex', '--check']]);
+    [f.root, '--json', '--source-name', NAME, '--target', 'claude', '--check'],
+    [f.root, '--json', '--source-name', NAME, '--target', 'codex', '--check']]);
 });
 test('check on a source passes --follow to a follower whose kit supports it, also with a tier list', async t => {
   const f = fixture(t); f.pin(); follower(f);
@@ -449,15 +449,15 @@ test('check on a source passes --follow to a follower whose kit supports it, als
   const calls = recordCalls(f);
   assert.equal(await f.run('check', [f.root, '--target', 'claude', '--kit', 'unity', '--json']), 0);
   assert.deepEqual(calls, [
-    [f.root, '--kit', 'unity', '--json', '--target', 'claude', '--check'],
-    [f.root, '--kit', 'unity', '--json', '--follow', 'claude', '--target', 'codex', '--check']]);
+    [f.root, '--kit', 'unity', '--json', '--source-name', NAME, '--target', 'claude', '--check'],
+    [f.root, '--kit', 'unity', '--json', '--follow', 'claude', '--source-name', NAME, '--target', 'codex', '--check']]);
 });
 test('update with a tier list on a source runs its follower with --follow', async t => {
   const f = fixture(t); f.pin(); follower(f);
   f.deps.kitSnapshot = () => ({ pkg: selectionPackage(t, 2), snapshot, cleanup() {} });
   const calls = recordCalls(f);
   assert.equal(await f.run('update', [f.root, '--target', 'claude', '--kit', 'unity', '--json']), 0);
-  assert.deepEqual(calls[1], [f.root, '--kit', 'unity', '--json', '--follow', 'claude', '--target', 'codex', '--update', '--force']);
+  assert.deepEqual(calls[1], [f.root, '--kit', 'unity', '--json', '--follow', 'claude', '--source-name', NAME, '--target', 'codex', '--update', '--force']);
 });
 test('install and uninstall never expand to followers', async t => {
   for (const operation of ['install', 'uninstall']) {

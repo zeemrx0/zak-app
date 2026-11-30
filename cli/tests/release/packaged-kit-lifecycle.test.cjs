@@ -5,28 +5,29 @@ const os = require('node:os');
 const path = require('node:path');
 const { buildRelease } = require('../../scripts/build/build-release.cjs');
 const { unpack } = require('../../src/release/archive-package');
-const { writeKit } = require('../kit-fixture.cjs');
+const { writeKit, kitDir } = require('../kit-fixture.cjs');
 const { runZak } = require('../zak-release-helper.cjs');
 const ROOT = path.resolve(__dirname, '../..');
 const REPOSITORY = 'fixture-owner/kit-8173';
 const TOKEN = 'fixture-account-token-8173';
 const NO_SOURCE = 'add a kit source: zak kit source add <path>';
-// A fake kit that installs one lock for its own source name.
+// A fake kit repository with one kit folder `name`. Its installer writes one lock for the --source-name zak passes.
 function fakeKit(dir, name) {
-  writeKit(dir, { name, version: '9.0.0', repository: `https://github.com/${REPOSITORY}.git` });
+  writeKit(dir, { name: `${name}-repo`, kits: [name], version: '9.0.0', repository: `https://github.com/${REPOSITORY}.git` });
   fs.copyFileSync(path.join(ROOT, 'src/zak/kit-target-locator.js'), path.join(dir, 'target-locator.js'));
   fs.writeFileSync(path.join(dir, 'scripts/ship-kit.cjs'), `
 const fs=require('node:fs'),a=process.argv.slice(2);
 if(process.env.GH_TOKEN||process.env.GITHUB_TOKEN)process.exit(7);
-const host=a[a.indexOf('--target')+1],project=a.find(arg=>!arg.startsWith('-'));
-const descriptor=require('../target-locator').resolveTarget({host,scope:'project',project,source:${JSON.stringify(name)}});
+const host=a[a.indexOf('--target')+1];
+const project=a.find((arg,i)=>!arg.startsWith('-')&&!a[i-1]?.startsWith('--'));
+const descriptor=require('../target-locator').resolveTarget({host,scope:'project',project,source:a[a.indexOf('--source-name')+1]});
 process.on('message',m=>{if(m.sequence===1){
 const readonly=a.includes('--check')||a.includes('--dry-run'),keep=process.env.FIXTURE_KEEP==='1',fail=process.env.FIXTURE_FAIL;
 if(!readonly){if(a.includes('--uninstall')){if(!keep)fs.rmSync(descriptor.lockPath,{force:true});}
 else if(fail!=='before-lock'){fs.mkdirSync(descriptor.controlRoot,{recursive:true});fs.writeFileSync(descriptor.lockPath,'owned');}}
 process.send({schema:1,kind:'result',sequence:2,descriptor,exitCode:fail?1:0,complete:!keep&&!fail});
 }else process.disconnect();});process.send({schema:1,kind:'prepare',sequence:1,descriptor});`);
-  return dir;
+  return kitDir(dir, name);
 }
 function fixture(t) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zak-kit-packaged-')));
@@ -57,7 +58,7 @@ test('packaged local lifecycle pins the local source and preserves read-only sta
   const added = await f.zak('source', 'add', f.kit); assert.equal(added.code, 0, added.output);
   const shown = await f.zak('source', 'list', '--json'); assert.equal(shown.code, 0, shown.output);
   assert.deepEqual(JSON.parse(shown.output), { schema: 1, sources: [{ name: 'alpha-kit', path: f.kit, version: '9.0.0',
-    kits: [{ id: 'general', name: 'general kit', description: 'general description' }], error: null }] });
+    kits: [{ id: 'alpha-kit', name: 'alpha-kit kit', description: 'alpha-kit description' }], error: null }] });
   const install = await f.command('install'); assert.equal(install.code, 0, install.output); noLeaks(install);
   const receipt = path.join(f.state, receipts(f)[0]), before = fs.readFileSync(receipt), pin = JSON.parse(before);
   assert.equal(pin.source.distribution, 'local'); assert.equal(pin.source.path, f.kit); assert.equal(pin.state, 'installed');
@@ -141,9 +142,10 @@ test('a former single-source setting or tier-based lock stops the lifecycle with
   }
   assert.equal(receipts(f).length, 0);
 });
-// Item selection and host links against the real sibling kit. Set ZAK_TARGET_KIT_SOURCE to a kit folder
-// whose package.json declares kitSelectionProtocol 2.
+// Item selection and host links against the real sibling kit. Set ZAK_TARGET_KIT_SOURCE to a kit repository root
+// whose package.json declares kitSelectionProtocol 2; its kits/general and kits/unity folders are the sources.
 const REAL_KIT = process.env.ZAK_TARGET_KIT_SOURCE;
+const realFolder = id => path.join(REAL_KIT, 'kits', id);
 function realKitSupportsSelection() {
   try { return JSON.parse(fs.readFileSync(path.join(REAL_KIT, 'package.json'), 'utf8')).kitSelectionProtocol === 2; } catch { return false; }
 }
@@ -159,7 +161,7 @@ test('packaged item selection, host link and follower update against the real ki
   for (const key of ['XDG_DATA_HOME', 'ZAK_ROOT', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'GH_TOKEN', 'GITHUB_TOKEN']) delete environment[key];
   const zak = (...args) => runZak(cli, ['kit', ...args], environment, project);
   const { resolveTarget } = require('../../src/zak/kit-target-locator');
-  const lock = host => JSON.parse(fs.readFileSync(resolveTarget({ host, scope: 'project', project, env: environment, source: 'z-agent-kit' }).lockPath, 'utf8'));
+  const lock = host => JSON.parse(fs.readFileSync(resolveTarget({ host, scope: 'project', project, env: environment, source: 'general' }).lockPath, 'utf8'));
   // Each host prints one pretty-printed JSON object; split the stream at the top-level closing braces.
   const reports = output => {
     const out = [];
@@ -173,7 +175,7 @@ test('packaged item selection, host link and follower update against the real ki
     }
     return out;
   };
-  assert.equal((await runZak(cli, ['kit', 'source', 'add', REAL_KIT], environment, project)).code, 0);
+  assert.equal((await runZak(cli, ['kit', 'source', 'add', realFolder('general')], environment, project)).code, 0);
 
   const inventory = await zak('inventory', project, '--target', 'claude,codex', '--json');
   assert.equal(inventory.code, 0, inventory.output);
@@ -202,11 +204,23 @@ test('packaged item selection, host link and follower update against the real ki
   assert.equal(lock('codex').follows, undefined);
   assert.match(broken.output, /no longer follows claude/);
 });
-test('a real-kit install without --kit leaves no record and the source can be removed', { skip: !REAL_KIT, timeout: 300000 }, async t => {
+test('real kit folders are added together, the repository root is refused, and each installs its own kit', { skip: !REAL_KIT, timeout: 300000 }, async t => {
   const f = fixture(t);
-  assert.equal((await f.zak('source', 'add', REAL_KIT)).code, 0);
-  const result = await f.zak('install', f.project, '--target', 'claude');
-  assert.notEqual(result.code, 0); assert.match(result.output, /no kits selected/);
+  const added = await f.zak('source', 'add', realFolder('general'), realFolder('unity'), REAL_KIT);
+  assert.equal(added.code, 1, added.output);
+  assert.match(added.output, /Kit source general added/); assert.match(added.output, /Kit source unity added/);
+  assert.match(added.output, /has no z-kit\.json; pick a kit folder: .*kits\/general.*kits\/unity/);
+  const listed = await f.zak('source', 'list', '--json');
+  assert.deepEqual(JSON.parse(listed.output).sources.map(source => [source.name, source.kits.map(kit => kit.id)]), [['general', ['general']], ['unity', ['unity']]]);
+  const locks = ['general', 'unity'].map(name => path.join(f.project, `.claude/zak-lock-${name}.json`));
+  for (const name of ['general', 'unity']) {
+    const result = await f.zak('install', f.project, '--target', 'claude', '--source', name, '--json');
+    assert.equal(result.code, 0, result.output);
+  }
+  for (const [index, name] of ['general', 'unity'].entries()) assert.deepEqual(JSON.parse(fs.readFileSync(locks[index], 'utf8')).kits, [name]);
+  assert.equal((await f.zak('uninstall', f.project, '--target', 'claude', '--source', 'unity', '--json')).code, 0);
+  assert.equal(fs.existsSync(locks[1]), false); assert.ok(fs.existsSync(locks[0]));
+  assert.equal((await f.zak('source', 'remove', 'unity')).code, 0);
+  assert.equal((await f.zak('uninstall', f.project, '--target', 'claude', '--source', 'general', '--json')).code, 0);
   assert.equal(receipts(f).length, 0);
-  assert.equal((await f.zak('source', 'remove', 'z-agent-kit')).code, 0);
 });

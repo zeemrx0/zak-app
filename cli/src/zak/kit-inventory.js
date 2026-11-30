@@ -2,7 +2,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { kitSnapshot } = require('./kit-snapshot');
-const { requireSources } = require('./kit-sources');
+const { requireSources, registeredSource } = require('./kit-sources');
 const { localSource } = require('./kit-local-source');
 const SELECTION_FLAGS = ['--select', '--follow', '--no-follow'];
 const SECRET_KEYS = ['ZAK_KIT_CONTROL', 'GH_TOKEN', 'GITHUB_TOKEN', 'GH_ENTERPRISE_TOKEN', 'GITHUB_ENTERPRISE_TOKEN'];
@@ -21,12 +21,12 @@ function assertSelectionProtocol(pkg, tag) {
 async function sourceInventory(entry, scope, hosts, environment, deps) {
   let handle;
   try {
-    handle = await deps.kitSnapshot(deps.localSource(entry.path), { readonly: true }, environment);
+    handle = await deps.kitSnapshot(registeredSource(entry, deps.localSource), { readonly: true }, environment);
     assertSelectionProtocol(handle.pkg, handle.snapshot.tag);
     const childEnv = { ...environment };
     for (const key of SECRET_KEYS) delete childEnv[key];
     const result = deps.spawnSync(process.execPath, [path.join(handle.pkg, 'scripts/ship-kit.cjs'), ...scope,
-      '--inventory', '--target', hosts.join(','), '--json'],
+      '--source-name', entry.name, '--inventory', '--target', hosts.join(','), '--json'],
     { env: childEnv, encoding: 'utf8', timeout: 300000, maxBuffer: 64 * 1024 * 1024 });
     if (result.error) throw new Error(`kit inventory failed: ${result.error.message}`);
     let value;

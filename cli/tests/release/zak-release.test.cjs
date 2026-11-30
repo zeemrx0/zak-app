@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { buildRelease } = require('../../scripts/build/build-release.cjs');
-const { writeKit } = require('../kit-fixture.cjs');
+const { writeKit, kitDir } = require('../kit-fixture.cjs');
 const { runZak, runProcess } = require('../zak-release-helper.cjs');
 const { unpack } = require('../../src/release/archive-package');
 const { hash } = require('../../src/zak/cli-safety');
@@ -33,7 +33,7 @@ test('real CLI release upgrades independently and preserves kit state/cache', { 
   assert.notEqual(second.archive, first.archive, 'upgrade fixture must use a distinct version');
   const secondBytes = fs.readFileSync(path.join(second.out, second.archive));
   const kitRoot = path.join(dir, 'kit');
-  writeKit(kitRoot, { name: 'fixture-kit', version: '9.0.0', repository: 'https://github.com/fixture/kit.git' });
+  writeKit(kitRoot, { name: 'fixture-kit', kits: ['fixture-kit'], version: '9.0.0', repository: 'https://github.com/fixture/kit.git' });
   fs.copyFileSync(path.join(ROOT, 'src/zak/kit-target-locator.js'), path.join(kitRoot, 'target-locator.js'));
   fs.writeFileSync(path.join(kitRoot, 'scripts/ship-kit.cjs'), `
 const fs=require('node:fs'),p=require('node:path'),a=process.argv.slice(2),f=p.join(process.cwd(),'.fixture-kit');
@@ -65,7 +65,7 @@ process.send({schema:1,kind:'result',sequence:2,descriptor,exitCode:process.exit
   };
   assert.equal((await command(['--version'])).trim(), first.version);
   const kitOptions = ['--target', 'claude,codex', '--json'];
-  await command(['kit', 'source', 'add', kitRoot]);
+  await command(['kit', 'source', 'add', kitDir(kitRoot, 'fixture-kit')]);
   await command(['kit', 'install', ...kitOptions]);
   const beforeKit = fs.readFileSync(path.join(project, '.fixture-kit'));
   const receipt = path.join(home, '.local/share/zak/receipt.json');

@@ -6,7 +6,7 @@ const { kitSnapshot, pinnedSnapshot } = require('./kit-snapshot');
 const { runControlled } = require('./kit-control-runner');
 const { selectInstalledTargets, finishKitSession } = require('./kit-update-picker');
 const { pinKey, readPin, writePin, removePin, legacyPin, lockSources } = require('./kit-source-pins');
-const { requireSources } = require('./kit-sources');
+const { requireSources, registeredSource } = require('./kit-sources');
 const { NAME, localSource } = require('./kit-local-source');
 const { LEGACY_LOCK_NAMES, SOURCE_LOCK } = require('./kit-target-locator');
 const { withFollowers } = require('./kit-followers');
@@ -176,7 +176,7 @@ async function kitLifecycle(operation, args, env = process.env, dependencies = {
       } else if (pin.state !== 'installed' && operation !== 'uninstall' && pin.operation !== operation)
         throw new Error('pending source operation must be resumed or uninstalled');
       const exact = !!pin && (pin.state !== 'installed' || operation === 'check' || operation === 'uninstall');
-      return { descriptor, pin, exact, follow, expanded, source: exact ? pin.source : deps.localSource(registered.path) };
+      return { descriptor, pin, exact, follow, expanded, source: exact ? pin.source : registeredSource(registered, deps.localSource) };
     });
     let exitCode = 0;
     for (const { descriptor, pin, exact, follow, expanded, source } of plans) {
@@ -191,7 +191,8 @@ async function kitLifecycle(operation, args, env = process.env, dependencies = {
         // list on the source does not read as a link break. An older kit keeps today's check.
         const link = follow && !rest.some(arg => ['--follow', '--no-follow'].includes(arg)) &&
           (operation === 'update' || (operation === 'check' && supportsSelection(handle.pkg)));
-        const forwarded = [...rest, ...(link ? ['--follow', follow] : []), '--target', descriptor.host,
+        // The installer serves the one kit folder this source names; that name also names its lock.
+        const forwarded = [...rest, ...(link ? ['--follow', follow] : []), '--source-name', source.name, '--target', descriptor.host,
           ...operationFlags.filter(flag => !rest.includes(flag))];
         if (follow && !args.includes('--json')) ui.info(`zak kit (${descriptor.host}): follows ${follow}`, { plain: !visual });
         if (forwarded.some(arg => SELECTION_FLAGS.includes(arg))) assertSelectionProtocol(handle.pkg, handle.snapshot.tag);

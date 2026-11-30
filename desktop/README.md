@@ -14,7 +14,7 @@ shows the `zak` and `node` versions. Click it for the tool paths and whether the
   (staged edits differ from the lock), Install staged, Not installed or Check failed. Check runs once per location
   when you first open it, and again from the Check button. Once a location has been checked, its sidebar item shows
   a green, amber or red dot.
-  Below the head is a tree: source, then kit, kind (Rules, Skills, Agents), then item. Each row has a disclosure button and
+  Below the head is a tree: source, then kind (Rules, Skills, Agents), then item. Each source is one kit, so its row shows the kit name, version and description; when only one source is registered the kit row leads instead. Each row has a disclosure button and
   a checkbox. Kit and kind rows are tri-state and show "N of M". The catalog comes from `zak kit inventory`, which
   reads the local kit folder, so it reads registered kit sources (use Kit Sources to add one). Only
   checked items install. No kit is selected by default. When you check an item, the app
@@ -61,7 +61,7 @@ shows the `zak` and `node` versions. Click it for the tool paths and whether the
   Default…" (only for an edited template) confirms in the same sheet and deletes the override. Switching templates
   with unsaved edits asks before it discards them. Overrides live in `~/.zak/templates` (or `Z_TEMPLATES_DIR`).
   If Node.js or `templates.cjs` is missing, the page says to install the `unity` kit for Claude Code or Codex.
-- **Kit Sources.** Lists registered folders with name, folder, version, kits and status. Add a folder with the folder picker. Remove it after uninstalling its kits. The page groups host content by source, kit, kind and item. It hides source rows when one source is registered. A legacy-install banner disables Apply and Install until the older install is removed with zak 0.5.x.
+- **Kit Sources.** Lists registered folders with name, folder, version, kits and status. Add kit folders with the folder picker, several at once. Remove a source after uninstalling its kit. Host content is grouped by source, kind and item; a source row stands for its one kit. With one source registered, the kit row leads instead. A legacy-install banner disables Apply and Install until the older install is removed with zak 0.5.x.
 
 ## Install
 
@@ -162,7 +162,7 @@ when `node` or `z-delegate.cjs` is missing. It never touches your real config.
 
 ## Kit Sources
 
-The Kit Sources page lists each registered local folder with its name, folder, version, kits and status. Add a folder with the folder picker. Remove a source after uninstalling its kits. Host cards group installed content by Source > Kit > Kind > Item. When only one source is registered, source rows are hidden. Operations run for each host and source pair. A legacy-install banner disables Apply and Install until the old install is removed with zak 0.5.x.
+The Kit Sources page lists each registered kit folder with its name, folder, version, kit and status. A kit folder holds `z-kit.json`, and its `id` names the source; a repository root is refused with a list of its kit folders. The folder picker allows several folders at once. The confirm sheet lists them, adds each in turn and shows the error beside each folder that was not added; the folders that were added stay added. Remove a source after uninstalling its kits. Host cards group installed content by Source > Kind > Item, with the source row standing for its one kit. When only one source is registered, source rows are hidden. Operations run for each host and source pair. A legacy-install banner disables Apply and Install until the old install is removed with zak 0.5.x.
 
 ## What the app runs
 
@@ -170,7 +170,7 @@ The Kit Sources page lists each registered local folder with its name, folder, v
 | --- | --- |
 | `zak kit <check\|install\|update\|uninstall> --target <t> [--source <name>] [--kit <ids>] [--no-kit <ids>] [--select <ids>] [--follow <host> \| --no-follow] [--dry-run] --json` | Install pages and plan sheet. stdin is closed, so it never waits for a prompt. |
 | `zak kit inventory [--source <name>] --target claude,codex --json` | Item catalog and per-host state for the tree. Read-only. |
-| `zak kit source list [--json]`, `add [<path>]` and `remove <name>` | Manage registered local kit sources. |
+| `zak kit source list [--json]`, `add [<path>...]` and `remove <name>` | Manage registered local kit sources. |
 | `zak --version`, `node --version` | Tool status. |
 | `node z-delegate.cjs settings state`, `settings preview` and `settings save` (JSON on stdin, one JSON object on stdout) | Agent Models. One process per request; nothing keeps running. |
 | `node templates.cjs list`, `get`, `save` and `reset` (JSON on stdin, one JSON object on stdout) | Templates. One process per request. |

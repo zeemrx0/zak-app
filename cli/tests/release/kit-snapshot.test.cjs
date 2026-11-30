@@ -5,14 +5,14 @@ const os = require('node:os');
 const path = require('node:path');
 const { cacheRoot } = require('../../src/zak/kit-cache');
 const { localSource } = require('../../src/zak/kit-local-source');
-const { writeKit } = require('../kit-fixture.cjs');
+const { writeKit, kitDir } = require('../kit-fixture.cjs');
 const { kitSnapshot, pinnedSnapshot } = require('../../src/zak/kit-snapshot');
 function fixture(t, protocol = 2) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zak-snapshot-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const home = path.join(root, 'home'), kit = path.join(root, 'kit');
+  const home = path.join(root, 'home'), kit = kitDir(path.join(root, 'kit'));
   fs.mkdirSync(home);
-  writeKit(kit, { name: 'fixture-kit', version: '8.0.0', protocol, repository: 'https://github.com/fixture/public-kit.git' });
+  writeKit(path.join(root, 'kit'), { name: 'fixture-kit', version: '8.0.0', protocol, repository: 'https://github.com/fixture/public-kit.git' });
   return { state: { HOME: home }, root, kit, source: protocol === 2 ? localSource(kit) : null };
 }
 test('read-only fresh snapshots remain transient and never create the cache', async t => {
@@ -39,7 +39,7 @@ test('missing or edited pinned generations fail', async t => {
   fs.rmSync(path.dirname(handle.pkg), { recursive: true, force: true });
   assert.throws(() => pinnedSnapshot(pin, f.state), /unavailable/);
 });
-test('a pinned generation of another package name is refused', async t => {
+test('a pinned generation that does not hold the pinned kit is refused', async t => {
   const f = fixture(t), handle = await kitSnapshot(f.source, {}, f.state);
   const pin = { source: { ...f.source, name: 'other-kit' }, snapshot: handle.snapshot };
   assert.throws(() => pinnedSnapshot(pin, f.state), /unavailable|identity/);

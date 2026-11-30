@@ -9,7 +9,7 @@ const { hash, files, safeParents } = require('./cli-safety');
 const { acquire } = require('./cli-lock');
 const { privateDirectory, readPrivate } = require('./kit-private-state');
 const { validateSnapshot } = require('./kit-source-pins');
-const { packLocal } = require('./kit-local-source');
+const { packLocal, declaresKit } = require('./kit-local-source');
 function envelope(pkg, receipt, cleanup = () => {}) {
   let metadata;
   try { metadata = JSON.parse(fs.readFileSync(path.join(pkg, 'package.json'), 'utf8')); }
@@ -57,7 +57,7 @@ async function kitPackage(source, refresh, env = process.env, options = {}) {
     let metadata;
     try { metadata = JSON.parse(fs.readFileSync(path.join(pkg, 'package.json'))); }
     catch (cause) { throw new Error('invalid kit metadata', { cause }); }
-    if (metadata.name !== source.name || `v${metadata.version}` !== tag || releaseRepository(metadata) !== source.repository ||
+    if (!declaresKit(pkg, source.name) || `v${metadata.version}` !== tag || releaseRepository(metadata) !== source.repository ||
         !fs.existsSync(path.join(pkg, 'scripts/ship-kit.cjs'))) throw new Error('kit archive identity or entry point mismatch');
     const inventory = files(pkg);
     const receipt = { ...source, id, tag, files: inventory };

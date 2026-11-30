@@ -27,10 +27,10 @@ One window to see and change the state of the zak agent kit on this machine:
    project, with a preview before any change.
 2. Agent models: edit `~/.zak/agents.json` (model chain, effort, inherit) for every known agent.
 3. Templates: edit the `z-unity-setup` git and layout templates the kit writes into projects.
-4. Kit Sources: manage local kit folders and their available kits.
+4. Kit Sources: manage local kit folders. Each kit folder is one source; add several at once.
 5. Project installs: install, check, update or remove the kit in chosen project folders.
 
-The install view groups content as Source > Kit > Kind > Item. Each source keeps ownership separate on a host.
+The install view groups content as Source > Kind > Item; each source is one kit, so the source row names the kit. Each source keeps ownership separate on a host.
 
 Success: a maintainer sees what is installed and whether it is in sync within seconds, and never changes files
 without seeing the planned operations first.

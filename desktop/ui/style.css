@@ -420,3 +420,10 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.2); inset: 52px 0 0 0; }
 .sources-table td:last-child { text-align: right; }
 .sources-table td, .sources-table tbody th { white-space: normal; overflow-wrap: anywhere; padding-top: 6px; padding-bottom: 6px; }
 .tree-row.node .tree-name { flex: none; max-width: 45%; }
+
+/* Kit Sources: the folders of one add, each with its outcome. */
+.pick-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.pick-row { display: flex; flex-direction: column; gap: 2px; }
+.pick-row .mono { word-break: break-all; }
+.pick-state { font-size: 12px; }
+.pick-state.ok { color: var(--green); }

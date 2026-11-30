@@ -249,7 +249,7 @@ pub fn parse_sources(stdout: &str) -> Result<Value, String> {
     Ok(v)
 }
 
-/// `path` is the local kit source folder.
+/// `path` is one kit folder: a folder that holds z-kit.json. The UI adds several folders with one call each.
 pub fn source_add_args(path: &str) -> Result<Vec<String>, String> {
     let path = path.trim();
     if path.is_empty() || path.starts_with('-') {

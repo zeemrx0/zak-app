@@ -11,3 +11,5 @@ All notable changes to zak-app are documented here.
 - Require kit sources with `kitControlProtocol` 2. z-agent-kit 0.10.0 or later provides this protocol.
 - Refuse installs made with zak 0.5.x. Uninstall them with zak 0.5.x first, then install again.
 - Add the Kit Sources page and group host content by source.
+- Treat each kit folder that holds `z-kit.json` as one kit source named by its `id`. `zak kit source add` refuses a repository root and lists its kit folders, refuses a name that is already registered, and accepts several folders: it adds each valid one, reports each failure with its path and exits 1 if any failed. zak runs the kit's installer with `--source-name <id>`, so each kit has its own lock and Codex markers, and `install` without `--kit` installs that kit. Requires z-agent-kit 0.10.0 or later.
+- The desktop folder picker allows several folders. The confirm sheet adds each folder and shows per-folder errors; folders that were added stay added. A source row in the host tree stands for its one kit, without a repeated kit row.

@@ -1,6 +1,6 @@
 "use strict";
 
-// DOM for one host card's item tree (Source > Kit > Kind > Item), link row and follower summary. All text goes through zak.el, so it is
+// DOM for one host card's item tree (Source > Kind > Item for a one-kit source, else Source > Kit > Kind > Item), link row and follower summary. All text goes through zak.el, so it is
 // set with textContent. Rows are rebuilt on every paint; `data-focus` keys let the page restore keyboard focus.
 (function () {
   const { el, icon } = zak;
@@ -96,11 +96,14 @@
         el("span", { class: "muted num tree-count", text: `${countOf(node.ids)} of ${node.ids.length}` })
       );
     };
-    const base = ctx.showSources ? 1 : 0;
-    const addKits = (source) => {
+    // A source row that stands for its only kit has the kinds right under it, without a repeated kit row.
+    const addKits = (source, flat) => {
+      const base = ctx.showSources && !flat ? 1 : 0;
       for (const kit of source.kits) {
-        root.append(nodeRow(kit, base, kit.name, `${kit.name} from ${source.source} on ${hostLabel}`, kit.description));
-        if (!expanded.has(kit.key)) continue;
+        if (!flat) {
+          root.append(nodeRow(kit, base, kit.name, `${kit.name} from ${source.source} on ${hostLabel}`, kit.description));
+          if (!expanded.has(kit.key)) continue;
+        }
         for (const kind of kit.kinds) {
           root.append(nodeRow(kind, base + 1, kind.name, `${kind.name} in ${kit.name} from ${source.source} on ${hostLabel}`));
           if (!expanded.has(kind.key)) continue;
@@ -135,11 +138,16 @@
       }
     };
     for (const source of ctx.tree) {
+      const flat = ctx.showSources && source.kits.length === 1;
       if (ctx.showSources) {
-        root.append(nodeRow(source, 0, source.source, `${source.source} on ${hostLabel}`, source.version ? `v${source.version}` : ""));
+        const only = flat ? source.kits[0] : null;
+        const name = only ? only.name : source.source;
+        const version = source.version ? `v${source.version}` : "";
+        const note = only ? [version, only.description].filter(Boolean).join(" · ") : version;
+        root.append(nodeRow(source, 0, name, `${name} on ${hostLabel}`, note));
         if (!expanded.has(source.key)) continue;
       }
-      addKits(source);
+      addKits(source, flat);
     }
     return root;
   }

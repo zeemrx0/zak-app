@@ -23,35 +23,41 @@ If no beta release is available, installation stops instead of using a stable re
 ## 2. Manage kits
 
 ```sh
-zak kit source add ./z-agent-kit
+zak kit source add ./z-agent-kit/kits/general ./z-agent-kit/kits/unity
 zak kit source list
-zak kit install --source z-agent-kit --target claude,codex --kit general,unity
-zak kit update --source z-agent-kit --target claude,codex
-zak kit check --source z-agent-kit --target claude,codex
-zak kit uninstall --source z-agent-kit --target claude,codex
+zak kit install --source general --target claude,codex
+zak kit update --source general --target claude,codex
+zak kit check --source unity --target claude,codex
+zak kit uninstall --source unity --target claude,codex
 ```
 
 `zak update` is an alias for `zak kit update`. Both commands accept the same
 options and update only the kit, not the CLI. Supported targets are `claude` and
 `codex`. Omit `--target` in a terminal to use the interactive picker.
 
-A source is a local folder. Its `package.json` declares its name, version,
-`kitControlProtocol: 2` and `kitSelectionProtocol: 2`. Kits live under
-`kits/<id>/kit.json`. The source contract and kit
-layout are documented in the [z-agent-kit README](../../z-agent-kit/README.md).
+A source is one local kit folder: a folder that holds `z-kit.json`
+`{ "schema": 1, "id", "name", "description" }`. The `id` is the source name; the
+folder name does not matter. The folder sits directly in the `kits/` folder of its
+installer, whose `package.json` declares the version, `kitControlProtocol: 2` and
+`kitSelectionProtocol: 2`. The repository root is not a source: `add` refuses it
+and lists its kit folders. Two kit folders of one installer cannot declare the
+same id, and a source name can be registered only once. The source contract and
+kit layout are documented in the [z-agent-kit README](../../z-agent-kit/README.md).
 
-Use `zak kit source list [--json]`, `zak kit source add [<path>]` and
-`zak kit source remove <name>` to manage registered sources. `add` prompts for a
-folder when run in a terminal without a path. The registry is stored as `sources.json` in zak’s state root. Remove a source only
+Use `zak kit source list [--json]`, `zak kit source add [<path>...]` and
+`zak kit source remove <name>` to manage registered sources. `add` accepts several
+folders. It adds each valid one, reports each failure with its path and exits 1
+when any folder was not added. It prompts for a folder when run in a terminal
+without a path. The registry is stored as `sources.json` in zak’s state root. Remove a source only
 after uninstalling its kits.
 
 Pass `--source <name>` to `install`, `update`, `check` and `uninstall` when more
 than one source is registered. With one source, zak selects it automatically.
+Each source is one kit, and `install` installs it when no `--kit` is given.
 Each source owns a separate `zak-lock-<source>.json` lock on each host. A source
 cannot replace files owned by another source, including with `--force`.
 
-Pass `--kit <ids>` when installing. There is no default kit selection. Use
-`--no-kit <ids>` to remove selected kits. Item IDs use `kit/kind/name`.
+`--kit` accepts only the source's own kit. Use `--no-kit <id>` to remove it. Item IDs use `kit/kind/name`.
 `--select <ids>` selects items and their requirements. `--follow <host>` links
 the selection to another host. `--no-follow` removes that link.
 
@@ -63,7 +69,7 @@ with a project path. Add `--dry-run` to preview changes.
 
 ```sh
 zak kit inventory --target claude,codex --json
-zak kit inventory --source z-agent-kit --target claude,codex --json
+zak kit inventory --source general --target claude,codex --json
 ```
 
 Inventory returns schema 2 with `scope` and a `sources` array. Each source entry
@@ -73,8 +79,8 @@ contains its catalog and host state. Use `--source <name>` to request one source
 
 This release does not migrate legacy installs or the previous single
 source setting. Uninstall kits with zak 0.5.x (z-agent-kit 0.9.x) first. Then
-register the source with `zak kit source add <path>` and install again with an
-explicit `--kit <ids>` selection. The app and CLI use the same source registry.
+register each kit folder with `zak kit source add <path>...` and install each
+source again. The app and CLI use the same source registry.
 
 ## 4. Update or remove the CLI
 
