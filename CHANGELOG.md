@@ -2,6 +2,10 @@
 
 All notable changes to zak-app are documented here.
 
+## [Unreleased]
+
+- Change a registered kit source folder without removing its installed kits.
+
 ## [0.6.0] - 2026-11-30
 
 ### Breaking

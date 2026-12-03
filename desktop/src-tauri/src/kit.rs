@@ -258,6 +258,12 @@ pub fn source_add_args(path: &str) -> Result<Vec<String>, String> {
     Ok(vec!["kit".into(), "source".into(), "add".into(), path.into()])
 }
 
+pub fn source_relocate_args(name: &str, path: &str) -> Result<Vec<String>, String> {
+    source_remove_args(name)?;
+    let add = source_add_args(path)?;
+    Ok(vec!["kit".into(), "source".into(), "relocate".into(), name.into(), add[3].clone()])
+}
+
 pub fn source_remove_args(name: &str) -> Result<Vec<String>, String> {
     if !valid_source(name) {
         return Err(format!("invalid source name: {name:?}"));
@@ -276,6 +282,10 @@ fn run_source(argv: Vec<String>) -> Result<String, String> {
 
 pub fn source_add(path: &str) -> Result<String, String> {
     run_source(source_add_args(path)?)
+}
+
+pub fn source_relocate(name: &str, path: &str) -> Result<String, String> {
+    run_source(source_relocate_args(name, path)?)
 }
 
 pub fn source_remove(name: &str) -> Result<String, String> {
@@ -454,6 +464,9 @@ mod tests {
         assert!(source_add_args("").is_err());
         assert!(source_add_args("   ").is_err());
         assert!(source_add_args("--x").is_err());
+        assert_eq!(source_relocate_args("general", " /kit ").unwrap(), ["kit", "source", "relocate", "general", "/kit"]);
+        assert!(source_relocate_args("Bad", "/kit").is_err());
+        assert!(source_relocate_args("general", "--bad").is_err());
         assert_eq!(source_remove_args("z-agent-kit").unwrap(), ["kit", "source", "remove", "z-agent-kit"]);
         for bad in ["", "-x", "Z", "a b", "a;b", "1kit", "a_b"] {
             assert!(source_remove_args(bad).is_err(), "{bad:?} must be rejected");

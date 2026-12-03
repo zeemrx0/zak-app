@@ -50,6 +50,11 @@ async fn kit_source_add(path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+async fn kit_source_relocate(name: String, path: String) -> Result<String, String> {
+    blocking(move || kit::source_relocate(&name, &path)).await
+}
+
+#[tauri::command]
 async fn kit_source_remove(name: String) -> Result<String, String> {
     blocking(move || kit::source_remove(&name)).await
 }
@@ -130,6 +135,7 @@ pub fn run() {
             kit_inventory,
             kit_sources,
             kit_source_add,
+            kit_source_relocate,
             kit_source_remove,
             tool_status,
             cli_install,

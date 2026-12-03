@@ -96,6 +96,26 @@
       });
     }
 
+    async function relocate(source) {
+      let paths;
+      try { paths = await zak.pickFolders(); } catch (e) {
+        st.message = { kind: "error", text: errText(e) }; return paint();
+      }
+      if (!paths.length) return;
+      const path = paths[0];
+      const ctl = zak.sheet({
+        title: `Use this folder for “${source.name}”?`, subtitle: path, subtitleMono: true,
+        content: el("p", {}, `The folder must be a kit folder whose z-kit.json declares id ${source.name}. Installed kits stay.`),
+        confirm: { label: "Change Folder" },
+        onConfirm: async () => { await invoke("kit_source_relocate", { name: source.name, path }); },
+      });
+      ctl.done.then(async (ok) => {
+        if (!ok || !live()) return;
+        st.message = { kind: "ok", text: `Kit source ${source.name} now uses ${path}.` };
+        await load(); changed();
+      });
+    }
+
     function remove(source) {
       const ctl = zak.sheet({
         title: `Remove “${source.name}”?`,
@@ -128,7 +148,7 @@
         el("td", { class: "num", text: source.version || "—" }),
         el("td", { text: kits.length ? kits.join(", ") : "—", title: kits.join(", ") }),
         status,
-        el("td", {}, el("button", { class: "btn", type: "button", text: "Remove…", "aria-label": `Remove ${source.name}`, on: { click: () => remove(source) } }))
+        el("td", { style: "white-space: nowrap" }, el("button", { class: source.error ? "btn primary" : "btn", type: "button", text: "Change Folder…", "aria-label": `Change folder for ${source.name}`, on: { click: () => relocate(source) } }), " ", el("button", { class: "btn", type: "button", text: "Remove…", "aria-label": `Remove ${source.name}`, on: { click: () => remove(source) } }))
       );
     }
 
@@ -150,7 +170,7 @@
       const head = el("tr", {}, ...["Name", "Folder", "Version", "Kit", "Status", ""].map((t) => el("th", { scope: "col", text: t })));
       body.append(
         el("div", { class: "group" }, el("table", { class: "table sources-table" }, el("thead", {}, head), el("tbody", {}, ...st.sources.map(row)))),
-        el("p", { class: "help", text: `${plural(st.sources.length, "source")}. A source that zak cannot read stays listed with its error until you remove it.` })
+        el("p", { class: "help", text: `${plural(st.sources.length, "source")}. A source that zak cannot read stays listed with its error until you use Change Folder or remove it.` })
       );
     }
 

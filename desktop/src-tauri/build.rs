@@ -3,6 +3,7 @@ const COMMANDS: &[&str] = &[
     "kit_inventory",
     "kit_sources",
     "kit_source_add",
+    "kit_source_relocate",
     "kit_source_remove",
     "tool_status",
     "cli_install",

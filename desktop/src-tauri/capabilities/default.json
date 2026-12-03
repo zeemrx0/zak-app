@@ -11,6 +11,7 @@
     "allow-kit-inventory",
     "allow-kit-sources",
     "allow-kit-source-add",
+    "allow-kit-source-relocate",
     "allow-kit-source-remove",
     "allow-tool-status",
     "allow-cli-install",

@@ -46,6 +46,18 @@ function addSource(dir, env = process.env) {
   writeSources([...sources, entry], env);
   return entry;
 }
+function relocateSource(name, dir, env = process.env) {
+  const sources = readSources(env);
+  const index = sources.findIndex(source => source.name === name);
+  if (index < 0) throw new Error(`unknown kit source: ${name}`);
+  const kit = localSource(dir);
+  const duplicate = sources.find(source => source.name !== name && source.path === kit.path);
+  if (duplicate) throw new Error(`kit folder already registered as ${duplicate.name}: ${kit.path}`);
+  if (kit.name !== name) throw new Error(`kit folder declares id ${kit.name}, not ${name}`);
+  const entry = { ...sources[index], path: kit.path };
+  if (entry.path !== sources[index].path) { sources[index] = entry; writeSources(sources, env); }
+  return entry;
+}
 function removeSource(name, env = process.env) {
   const sources = readSources(env);
   if (!sources.some(source => source.name === name)) throw new Error(`unknown kit source: ${name}`);
@@ -60,4 +72,4 @@ function registeredSource(entry, localSource) {
     throw new Error(`kit folder ${entry.path} now declares id ${source.name}, not ${entry.name}; remove and add the kit source again`);
   return source;
 }
-module.exports = { readSources, requireSources, addSource, removeSource, registeredSource };
+module.exports = { readSources, requireSources, addSource, relocateSource, removeSource, registeredSource };

@@ -45,7 +45,7 @@ same id, and a source name can be registered only once. The source contract and
 kit layout are documented in the [z-agent-kit README](../../z-agent-kit/README.md).
 
 Use `zak kit source list [--json]`, `zak kit source add [<path>...]` and
-`zak kit source remove <name>` to manage registered sources. `add` accepts several
+`zak kit source relocate <name> [<path>]` and `zak kit source remove <name>` to manage registered sources. Relocation requires a kit folder with the same id and keeps installed kits. `add` accepts several
 folders. It adds each valid one, reports each failure with its path and exits 1
 when any folder was not added. It prompts for a folder when run in a terminal
 without a path. The registry is stored as `sources.json` in zak’s state root. Remove a source only

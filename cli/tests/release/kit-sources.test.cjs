@@ -181,3 +181,21 @@ test('a malformed registry fails closed', t => {
     assert.throws(() => readSources(h.vars), /invalid kit source registry/);
   }
 });
+
+test('relocate preserves order and validates the replacement', async t => {
+  const h = home(t), out = capture(t), deps = { ...quiet, cwd: h.root };
+  addSource(h.general, h.vars); addSource(h.extra, h.vars);
+  const next = kitDir(h.other, 'general');
+  pin(h, localSource(h.general), 'installed');
+  assert.equal(await kitSourceCommand(['relocate', 'general', next], h.vars, deps), 0);
+  assert.deepEqual(readSources(h.vars).map(s => [s.name, s.path]), [['general', next], ['extra', h.extra]]);
+  assert.equal(out.pop(), `Kit source general now uses ${next}`);
+  assert.equal(await kitSourceCommand(['relocate', 'general', next], h.vars, deps), 0);
+  await assert.rejects(kitSourceCommand(['relocate', 'unknown', next], h.vars, deps), /unknown kit source: unknown/);
+  await assert.rejects(kitSourceCommand(['relocate', 'general', h.extra], h.vars, deps), /already registered as extra/);
+  await assert.rejects(kitSourceCommand(['relocate', 'extra', next], h.vars, deps), /already registered as general/);
+  await assert.rejects(kitSourceCommand(['relocate', 'general', 'missing'], h.vars, deps), /not found/);
+  await assert.rejects(kitSourceCommand(['relocate', 'general'], h.vars, deps), /usage:/);
+  const mismatch = writeKitFolder(path.join(h.other, 'kits/new'), 'new');
+  await assert.rejects(kitSourceCommand(['relocate', 'general', mismatch], h.vars, deps), /id new, not general/);
+});
