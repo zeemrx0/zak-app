@@ -15,6 +15,7 @@ window.zak = {
     sliders: "M3 5h10M7 3.5v3M3 11h10M10 9.5v3",
     cube: "M8 2l5 2.5v7L8 14l-5-2.5v-7zM3 4.5l5 2.5 5-2.5M8 7v7",
     doc: "M4 2h5l3 3v9H4zM9 2v3h3M6.5 8.5h3M6.5 11h3",
+    ellipsis: "M3 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4M8 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4M13 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4",
     chevron: "M4 6.5l4 4 4-4",
     check: "M3.5 8.5l3 3 6-7",
     x: "M4 4l8 8M12 4l-8 8",
@@ -31,6 +32,7 @@ window.zak = {
     svg.setAttribute("aria-hidden", "true");
     const path = document.createElementNS(SVGNS, "path");
     path.setAttribute("d", ICONS[name] || "");
+    if (name === "ellipsis") { path.setAttribute("fill", "currentColor"); path.setAttribute("stroke", "none"); }
     svg.append(path);
     return svg;
   };

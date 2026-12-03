@@ -55,7 +55,7 @@
     return el(
       "div",
       { class: "link-row" },
-      el("label", { for: `link-${hostId}`, class: "link-label", text: `Same as ${otherLabel}` }),
+      el("div", { class: "link-copy" }, el("label", { for: `link-${hostId}`, class: "link-label", text: `Follow ${otherLabel}` }), el("span", { class: "muted", text: `Installs the same items as ${otherLabel} in every source.` })),
       reason ? el("span", { class: "muted link-reason", text: reason }) : null,
       box
     );
@@ -74,7 +74,7 @@
     // `trail` has one flag per level below the source row: whether that level's row has later siblings. Its length is the row's depth; the last flag is the row's own.
     const guides = (trail) =>
       trail.map((later, i) => el("span", { class: "tree-guide" + (i === trail.length - 1 ? (later ? " tee" : " end") : later ? " pass" : ""), "aria-hidden": "true" }));
-    const nodeRow = (node, trail, name, label, note) => {
+    const nodeRow = (node, trail, name, label, note, sourceState) => {
       const state = T.nodeState(node.ids, checked);
       const open = expanded.has(node.key);
       return el(
@@ -97,6 +97,7 @@
           el("span", { class: "tree-name", text: name }),
           note ? el("span", { class: "muted tree-note", text: note, title: note }) : null
         ),
+        sourceState && ["failed", "changes", "lockonly"].includes(sourceState.kind) ? el("span", { class: "dot " + (sourceState.kind === "failed" ? "red" : "amber"), title: sourceState.detail || "Pending changes" }) : null,
         el("span", { class: "muted num tree-count", text: `${countOf(node.ids)} of ${node.ids.length}` })
       );
     };
@@ -106,7 +107,7 @@
       source.kits.forEach((kit, ki) => {
         const kitTrail = base ? [ki < source.kits.length - 1] : [];
         if (!flat) {
-          root.append(nodeRow(kit, kitTrail, kit.name, `${kit.name} from ${source.source} on ${hostLabel}`, kit.description));
+          root.append(nodeRow(kit, kitTrail, kit.name, `${kit.name} from ${source.source} on ${hostLabel}`, kit.description, !ctx.showSources ? ctx.sourceStates[source.source] : null));
           if (!expanded.has(kit.key)) return;
         }
         kit.kinds.forEach((kind, ni) => {
@@ -151,7 +152,7 @@
         const name = only ? only.name : source.source;
         const version = source.version ? `v${source.version}` : "";
         const note = only ? [version, only.description].filter(Boolean).join(" · ") : version;
-        root.append(nodeRow(source, [], name, `${name} on ${hostLabel}`, note));
+        root.append(nodeRow(source, [], name, `${name} on ${hostLabel}`, note, ctx.sourceStates[source.source]));
         if (!expanded.has(source.key)) continue;
       }
       addKits(source, flat);

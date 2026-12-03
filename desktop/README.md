@@ -23,8 +23,8 @@ shows the `zak` and `node` versions. Click it for the tool paths and whether the
   card foot names them ("Install 3 items. Remove 1 item.") next to Revert and "Apply N Changes…", which opens the
   plan sheet for that agent only. An agent with a lock is updated with its new item list. An agent without one is
   installed. Apply stays disabled when an installed agent would have no checked item. Use Uninstall… under More to
-  remove the kit. With nothing staged, the foot offers Update…, which keeps the saved item list.
-  A "Same as <other agent>" switch makes an agent follow the other one. The follower's tree becomes a read-only line
+  remove the kit. The toolbar Update… keeps the saved item list. Host-specific updates are under More.
+  A "Follow <other agent>" switch makes an agent follow the other one. The follower's tree becomes a read-only line
   ("Follows Claude Code. 14 of 22 items."), and the link is saved as `follows` in the follower's lock. The switch is
   disabled until the other agent is installed, and on a source that another agent follows. Switching it off stages
   an unlink, and the agent keeps its current items. An Apply or Update on a source also updates its followers.
@@ -62,7 +62,7 @@ shows the `zak` and `node` versions. Click it for the tool paths and whether the
   Default…" (only for an edited template) confirms in the same sheet and deletes the override. Switching templates
   with unsaved edits asks before it discards them. Overrides live in `~/.zak/templates` (or `Z_TEMPLATES_DIR`).
   If Node.js or `templates.cjs` is missing, the page says to install the `unity` kit for Claude Code or Codex.
-- **Kit Sources.** Lists registered folders with name, folder, version, kits and status. Add kit folders with the folder picker, several at once. Remove a source after uninstalling its kit. Host content is grouped by source, kind and item; a source row stands for its one kit. With one source registered, the kit row leads instead. A legacy-install banner disables Apply and Install until the older install is removed with zak 0.5.x.
+- **Kit Sources.** Lists registered folders with kit, source, version and folder. Add kit folders with the folder picker, several at once. Remove a source after uninstalling its kit. Host content is grouped by source, kind and item; a source row stands for its one kit. With one source registered, the kit row leads instead. A legacy-install banner disables Apply and Install until the older install is removed with zak 0.5.x.
 
 ## Install
 
@@ -163,7 +163,7 @@ when `node` or `z-delegate.cjs` is missing. It never touches your real config.
 
 ## Kit Sources
 
-The Kit Sources page lists each registered kit folder with its name, folder, version, kit and status. A kit folder holds `z-kit.json`, and its `id` names the source; a repository root is refused with a list of its kit folders. The folder picker allows several folders at once. The confirm sheet lists them, adds each in turn and shows the error beside each folder that was not added; the folders that were added stay added. Use Change Folder to select a matching kit folder while keeping installed kits. Remove a source after uninstalling its kits. Host cards group installed content by Source > Kind > Item, with the source row standing for its one kit. When only one source is registered, source rows are hidden. Operations run for each host and source pair. A legacy-install banner disables Apply and Install until the old install is removed with zak 0.5.x.
+The Kit Sources page lists each registered kit folder with its kit, source, version and folder. A kit folder holds `z-kit.json`, and its `id` names the source; a repository root is refused with a list of its kit folders. The folder picker allows several folders at once. The confirm sheet lists them, adds each in turn and shows the error beside each folder that was not added; the folders that were added stay added. Use Change Folder to select a matching kit folder while keeping installed kits. Remove a source after uninstalling its kits. Host cards group installed content by Source > Kind > Item, with the source row standing for its one kit. When only one source is registered, source rows are hidden. Operations run for each host and source pair. A legacy-install banner disables Apply and Install until the old install is removed with zak 0.5.x.
 
 ## What the app runs
 

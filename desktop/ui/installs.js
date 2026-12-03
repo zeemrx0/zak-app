@@ -23,7 +23,7 @@
   const checkedOnce = new Set();
   let view = null; // refs of the page currently on screen
 
-  const HELP = "Check the items to install on each agent. An item that needs other items checks them for you, and they stay locked while it is checked. Nothing changes until you apply, and the plan lists every file first. “Same as” makes an agent follow the other one in every source it has installed.";
+  const HELP = "Check items to install on each agent. Nothing changes until you review the plan.";
   const KIT_PATH_HINT = /add a kit source/i;
   const LEGACY_TEXT = "This location has a tier-based install from an older zak. Uninstall it with zak 0.5.x, then install again.";
 
@@ -386,8 +386,6 @@
       }
       for (const id of ids) {
         reported.add(pairKey(id, job.source));
-        const s = store.states[id][job.source];
-        if (s.kind === "failed") store.notes = [...store.notes, `${hostOf(id).label} · ${job.source} check failed: ${s.detail}`];
       }
       paint(key);
     }
@@ -761,6 +759,8 @@
       rows[h.id] = { dot, text, cell };
       const versions = [...new Set(loc.hosts[h.id].map((l) => l.kit_version))];
       const body = el("div", { class: "agent-body" });
+      const subtitle = el("span", { class: "muted num" });
+      const leaderNote = el("span", { class: "muted" });
       const summary = el("p", { class: "agent-summary", "aria-live": "polite" });
       const actions = el("div", { class: "agent-actions" });
       const card = el(
@@ -769,13 +769,13 @@
         el(
           "header",
           { class: "agent-head" },
-          el("div", { class: "agent-title" }, el("h3", { id: `agent-${h.id}`, text: h.label }), versions.length ? el("span", { class: "muted num", text: `Kit ${versions.join(", ")}` }) : null),
+          el("div", { class: "agent-title" }, el("h3", { id: `agent-${h.id}`, text: h.label }), subtitle, leaderNote),
           cell
         ),
         body,
         el("div", { class: "group-foot agent-foot" }, summary, actions)
       );
-      return { h, body, summary, actions, card };
+      return { h, body, summary, actions, card, subtitle, leaderNote, versions };
     });
     grid.append(...cards.map((c) => c.card));
 
@@ -852,9 +852,10 @@
       if (problems.length) return [el("p", { class: "plan-error card-note", text: `Could not read the lock: ${problems.join("; ")}` })];
       const other = hostOf(otherOf(h.id));
       const reason = linkBlock(h);
-      const nodes = [
-        V.linkRow({ hostId: h.id, otherLabel: other.label, on: store.links[h.id].on, disabled: store.busy || !!reason || loc.legacy, reason, onChange: (on) => setLink(h, on) }),
-      ];
+      const nodes = [];
+      if (!reason.includes("follows this agent")) nodes.push(
+        V.linkRow({ hostId: h.id, otherLabel: other.label, on: store.links[h.id].on, disabled: store.busy || !!reason || loc.legacy, reason, onChange: (on) => setLink(h, on) })
+      );
       if (store.links[h.id].on) {
         let count = 0;
         let total = 0;
@@ -874,6 +875,7 @@
           hostLabel: h.label,
           tree,
           showSources: tree.length > 1,
+          sourceStates: store.states[h.id],
           checked,
           locked: lockedKeys(h),
           changed: (id) => checked.has(id) !== before.has(id),
@@ -892,6 +894,7 @@
       const { h } = c;
       const locks = loc.hosts[h.id];
       const ready = readable(store) && okSources(store).every((s) => !store.hs[h.id][s.name].error);
+      c.summary.parentElement.hidden = false;
       if (ready && staged(store, loc, h.id)) {
         const info = changeInfo(store, loc, h.id);
         const emptied = stagedSources(store, loc, h.id).filter((source) => {
@@ -908,18 +911,28 @@
       }
       c.summary.className = "agent-summary muted";
       if (!locks.length) c.summary.textContent = "Check items to install the kit.";
-      else if (ready) c.summary.textContent = `${plural(locks.reduce((n, l) => n + l.kits.length, 0), "kit")} installed from ${plural(locks.length, "source")}.`;
-      else c.summary.textContent = `${plural(locks.reduce((n, l) => n + l.kits.length, 0), "kit")} installed.`;
-      c.actions.replaceChildren(
-        el("button", { class: "btn", type: "button", text: "Update…", disabled: store.busy || !locks.length, title: locks.length ? `Update the installed items on ${h.label}.` : "", on: { click: () => openPlan("update", key, h.id) } })
-      );
+      else if (readable(store) && okSources(store).some((s) => store.hs[h.id][s.name].error)) c.summary.textContent = "Could not read the lock.";
+      else c.summary.parentElement.hidden = true;
+      c.actions.replaceChildren();
     }
 
     function paintCards() {
       // Rows are rebuilt on every change, so keep keyboard focus on the same control.
       const focused = grid.contains(document.activeElement) ? document.activeElement.getAttribute("data-focus") : null;
       for (const c of cards) {
-        c.body.replaceChildren(...paintBody(c));
+        const other = hostOf(otherOf(c.h.id));
+        const inventoryReadable = readable(store);
+        const following = inventoryReadable ? store.links[c.h.id].on : loc.hosts[c.h.id].some((lock) => lock.follows === other.id);
+        const count = readable(store) ? okSources(store).reduce((n, source) => n + beforeSet(store, c.h.id, source.name).size, 0) : 0;
+        c.subtitle.textContent = c.versions.length ? `Kit ${c.versions.join(", ")} · ${following ? `follows ${other.label}` : `${plural(loc.hosts[c.h.id].reduce((n, l) => n + l.kits.length, 0), "kit")}${inventoryReadable ? `, ${plural(count, "item")}` : ""}`}` : "";
+        c.leaderNote.textContent = ((store.links && store.links[other.id].on) || loc.hosts[other.id].some((lock) => lock.follows === c.h.id)) ? `${other.label} follows this agent` : "";
+        const failures = Object.entries(store.states[c.h.id]).filter(([, state]) => state.kind === "failed");
+        const issue = failures.length ? el("div", { class: "banner error card-issues", role: "status" }, el("div", { class: "banner-body" }, ...failures.map(([source, state]) => {
+          const detail = String(state.detail || "");
+          const split = detail.indexOf(": ");
+          return el("div", {}, el("span", { class: "issue-source", text: source }), ": ", split > 0 && detail.slice(0, split).includes("/") ? el("span", { class: "mono", text: detail.slice(0, split) }) : null, split > 0 && detail.slice(0, split).includes("/") ? detail.slice(split) : detail);
+        }))) : null;
+        c.body.replaceChildren(...(issue ? [issue] : []), ...paintBody(c));
         paintFoot(c);
       }
       V.restoreFocus(grid, focused);
@@ -966,6 +979,7 @@
     const moreBtn = el("button", { class: "btn", type: "button" }, el("span", { text: "More" }), icon("chevron"));
     zak.attachMenu(moreBtn, () => [
       { label: "Install…", onSelect: () => openPlan("install", key), disabled: loc.legacy },
+      ...HOSTS.map((h) => ({ label: `Update ${h.label}…`, disabled: !installedHost(loc, h.id), onSelect: () => openPlan("update", key, h.id) })),
       { label: "Uninstall…", onSelect: () => openPlan("uninstall", key), danger: true },
       ...(loc.path != null ? [{ separator: true }, { label: "Remove from List…", onSelect: () => removeProject(loc) }] : []),
     ]);
@@ -980,7 +994,7 @@
     const notes = el("ul", { class: "notes", "aria-live": "polite", hidden: true });
     const results = el("div", { class: "results", "aria-live": "polite" });
     const inventory = el("div", { class: "results", "aria-live": "polite" });
-    const bodyEl = el("div", { class: "page-body" });
+    const bodyEl = el("div", { class: "page-body install-page" });
     if (loc.error) bodyEl.append(zak.banner("error", `Could not read a lock file: ${loc.error}`));
     if (loc.legacy) bodyEl.append(zak.banner("error", LEGACY_TEXT));
     bodyEl.append(results, inventory, el("p", { class: "help", text: HELP }), agents.node, notes);

@@ -104,8 +104,7 @@ input, textarea, pre, .mono, .files { user-select: text; -webkit-user-select: te
 /* layout */
 .app { display: grid; grid-template-columns: var(--sidebar-w, 220px) minmax(0, 1fr); height: 100vh; }
 .sidebar { position: relative; background: var(--sidebar); border-right: 1px solid var(--hair); display: flex; flex-direction: column; min-height: 0; }
-.sidebar-head { height: 52px; flex: none; display: flex; align-items: center; padding-left: 78px; }
-.app-name { font-weight: 600; color: var(--text-2); }
+.sidebar-head { height: 52px; flex: none; }
 .nav { flex: 1; overflow-y: auto; padding: 4px 10px 12px; }
 .nav-group + .nav-group { margin-top: 16px; }
 .nav-title { font-size: 11px; font-weight: 600; color: var(--text-2); padding: 0 8px 4px; }
@@ -189,7 +188,7 @@ input[type="checkbox"]:not(.switch):focus-visible { outline: none; box-shadow: 0
 .menu-wrap { position: relative; }
 .menu, .popover { position: absolute; z-index: 20; background: var(--sheet); border: 1px solid var(--hair-strong); border-radius: 8px; box-shadow: var(--shadow); padding: 4px; }
 .menu { top: calc(100% + 4px); right: 0; min-width: 190px; }
-.menu-item { display: flex; align-items: center; gap: 4px; width: 100%; height: 24px; padding: 0 8px 0 4px; border: 0; border-radius: 5px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: default; }
+.menu-item { white-space: nowrap; display: flex; align-items: center; gap: 4px; width: 100%; height: 24px; padding: 0 8px 0 4px; border: 0; border-radius: 5px; background: transparent; color: var(--text); font: inherit; text-align: left; cursor: default; }
 .menu-item:hover:not(:disabled), .menu-item:focus-visible { background: var(--accent); color: var(--on-accent); box-shadow: none; }
 .menu-item.danger { color: var(--red); }
 .menu-item.danger:hover:not(:disabled), .menu-item.danger:focus-visible { color: var(--on-accent); background: var(--red-fill); }
@@ -229,8 +228,8 @@ input[type="checkbox"]:not(.switch):focus-visible { outline: none; box-shadow: 0
 .link-row { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 12px; border-bottom: 1px solid var(--hair); }
 .link-label { flex: none; font-weight: 500; }
 .link-reason { flex: 1; min-width: 0; font-size: 11.5px; text-align: right; overflow-wrap: anywhere; }
-.link-row .switch { margin-left: auto; flex: none; }
-.link-reason + .switch { margin-left: 0; }
+.link-row input[type="checkbox"].switch { margin-left: auto; flex: none; }
+.link-reason + input[type="checkbox"].switch { margin-left: 0; }
 .follow-summary { padding: 10px 12px; font-size: 12px; color: var(--text-2); }
 .tree { display: flex; flex-direction: column; }
 .tree-row { display: flex; align-items: center; gap: 6px; min-height: 28px; padding: 0 12px; }
@@ -426,15 +425,26 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.2); inset: 52px 0 0 0; }
   .plan-folder summary::before { transition: none; }
   .disclosure .icon { transition: none; }
 }
+.install-page { max-width: 1120px; }
+.card-issues { border-radius: 0; }
+.issue-source { font-weight: 500; }
+.link-row { padding-top: 6px; padding-bottom: 6px; }
+.link-copy { display: flex; flex-direction: column; gap: 2px; font-size: 11.5px; }
 .sources-table { table-layout: fixed; }
-.sources-table th:nth-child(1) { width: 15%; }
-.sources-table th:nth-child(2) { width: 28%; }
-.sources-table th:nth-child(3) { width: 9%; }
-.sources-table th:nth-child(4) { width: 22%; }
-.sources-table th:nth-child(5) { width: 15%; }
-.sources-table th:nth-child(6) { width: 11%; }
-.sources-table td:last-child { text-align: right; }
-.sources-table td, .sources-table tbody th { white-space: normal; overflow-wrap: anywhere; padding-top: 6px; padding-bottom: 6px; }
+.sources-table th:nth-child(1) { width: 100px; }
+.sources-table th:nth-child(2) { width: 140px; }
+.sources-table th:nth-child(3) { width: 70px; }
+.sources-table th:nth-child(5) { width: 180px; }
+.sources-table td, .sources-table tbody th { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sources-table td.source-actions { overflow: visible; text-align: right; }
+.source-actions .menu-wrap { display: inline-block; vertical-align: middle; }
+.source-actions .btn { margin-right: 4px; }
+.source-dot { display: inline-block; margin-right: 6px; }
+.source-path-tail { display: block; overflow: hidden; text-overflow: ellipsis; text-align: left; }
+.source-parent { word-break: keep-all; overflow-wrap: normal; }
+.source-path { user-select: text; -webkit-user-select: text; }
+.sources-table .source-error-row td { white-space: normal; padding: 6px 12px; }
+.source-error-row .banner { text-align: left; }
 .tree-row.node .tree-name { flex: none; max-width: 45%; }
 
 /* Kit Sources: the folders of one add, each with its outcome. */
@@ -443,3 +453,11 @@ dialog.sheet::backdrop { background: rgba(0, 0, 0, 0.2); inset: 52px 0 0 0; }
 .pick-row .mono { word-break: break-all; }
 .pick-state { font-size: 12px; }
 .pick-state.ok { color: var(--green); }
+.agent-foot[hidden] { display: none; }
+.group:has(.sources-table) { overflow: visible; }
+
+/* Preserve rounded table corners while row menus float outside the group. */
+.sources-table thead th:first-child { border-top-left-radius: 7px; }
+.sources-table thead th:last-child { border-top-right-radius: 7px; }
+.sources-table tbody tr:last-child > :first-child { border-bottom-left-radius: 7px; }
+.sources-table tbody tr:last-child > :last-child { border-bottom-right-radius: 7px; }

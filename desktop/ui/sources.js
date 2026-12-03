@@ -8,7 +8,7 @@
   function render(container) {
     container.replaceChildren();
     const st = { sources: null, loading: true, error: null, message: null, busy: false };
-    const body = el("div", { class: "page-body" });
+    const body = el("div", { class: "page-body install-page" });
     const addBtn = el("button", { class: "btn primary", type: "button", text: "Add Source…", on: { click: add } });
     container.append(
       el(
@@ -20,6 +20,8 @@
       body
     );
     const live = () => container.isConnected;
+    let tableObserver = null;
+    let folderCells = [];
 
     async function load() {
       st.loading = true;
@@ -135,24 +137,39 @@
       });
     }
 
-    function row(source) {
-      const kits = source.kits.map((k) => k.name);
-      const status = source.error
-        ? el("td", { class: "bad", text: source.error, title: source.error })
-        : el("td", { class: "muted", text: "Ready" });
-      return el(
-        "tr",
-        {},
-        el("th", { scope: "row", text: source.name }),
-        el("td", { class: "mono", text: source.path, title: source.path }),
+    function commonParent(sources) {
+      if (sources.length < 2) return "";
+      const paths = sources.map((source) => source.path.split("/").slice(0, -1));
+      const shared = [];
+      for (let index = 0; index < paths[0].length && paths.every((path) => path[index] === paths[0][index]); index++) shared.push(paths[0][index]);
+      return shared.filter(Boolean).length >= 2 ? shared.join("/") || "/" : "";
+    }
+
+    function row(source, parent) {
+      const kits = source.kits.map((k) => k.name).join(", ") || "—";
+      const menu = el("button", { class: "icon-btn", type: "button", "aria-label": `Actions for ${source.name}` }, zak.icon("ellipsis"));
+      zak.attachMenu(menu, () => [
+        { label: "Change Folder…", onSelect: () => relocate(source) },
+        { separator: true },
+        { label: "Remove…", danger: true, onSelect: () => remove(source) },
+      ]);
+      const folder = parent && source.path.startsWith(parent + "/") ? source.path.slice(parent.length + 1) : source.path;
+      const pathText = el("span", { class: "source-path-tail", text: folder });
+      folderCells.push({ pathText, folder });
+      const main = el("tr", {},
+        el("th", { scope: "row", title: kits }, source.error ? el("span", { class: "dot red source-dot" }) : null, kits),
+        el("td", { class: "mono muted", text: source.name, title: source.name }),
         el("td", { class: "num", text: source.version || "—" }),
-        el("td", { text: kits.length ? kits.join(", ") : "—", title: kits.join(", ") }),
-        status,
-        el("td", { style: "white-space: nowrap" }, el("button", { class: source.error ? "btn primary" : "btn", type: "button", text: "Change Folder…", "aria-label": `Change folder for ${source.name}`, on: { click: () => relocate(source) } }), " ", el("button", { class: "btn", type: "button", text: "Remove…", "aria-label": `Remove ${source.name}`, on: { click: () => remove(source) } }))
+        el("td", { class: "mono source-path", title: source.path }, pathText),
+        el("td", { class: "source-actions" }, source.error ? el("button", { class: "btn", type: "button", text: "Change Folder…", "aria-label": `Change folder for ${source.name}`, on: { click: () => relocate(source) } }) : null, el("div", { class: "menu-wrap" }, menu))
       );
+      return source.error ? [main, el("tr", { class: "source-error-row" }, el("td", { colspan: "5" }, el("div", { class: "banner error", role: "alert" }, el("div", { class: "banner-body", text: source.error }))))] : [main];
     }
 
     function paint() {
+      if (tableObserver) tableObserver.disconnect();
+      tableObserver = null;
+      folderCells = [];
       body.replaceChildren();
       addBtn.disabled = st.loading || !!st.error;
       if (st.loading) return body.append(el("p", { class: "loading", text: "Reading kit sources…" }));
@@ -167,11 +184,37 @@
           el("div", { class: "empty" }, el("h2", { text: "No kit sources yet" }), el("p", { text: "Add one or more kit folders, for example kits/general and kits/unity in a clone of z-agent-kit." }), el("button", { class: "btn primary", type: "button", text: "Add Source…", on: { click: add } }))
         );
       }
-      const head = el("tr", {}, ...["Name", "Folder", "Version", "Kit", "Status", ""].map((t) => el("th", { scope: "col", text: t })));
+      const parent = commonParent(st.sources);
+      const head = el("tr", {}, ...["Kit", "Source", "Version", "Folder", ""].map((t) => el("th", { scope: "col", text: t })));
+      const table = el("table", { class: "table sources-table" }, el("thead", {}, head), el("tbody", {}, ...st.sources.flatMap((source) => row(source, parent))));
       body.append(
-        el("div", { class: "group" }, el("table", { class: "table sources-table" }, el("thead", {}, head), el("tbody", {}, ...st.sources.map(row)))),
-        el("p", { class: "help", text: `${plural(st.sources.length, "source")}. A source that zak cannot read stays listed with its error until you use Change Folder or remove it.` })
+        el("div", { class: "group" }, table),
+        parent ? el("p", { class: "help" }, "All folders are in ", el("span", { class: "mono source-parent" }, ...parent.split("/").flatMap((part, index) => index ? ["/", el("wbr"), part] : [part]))) : null,
+        el("p", { class: "help", text: "A source that zak cannot read stays listed until you change its folder or remove it." })
       );
+      const canvas = document.createElement("canvas");
+      const context = canvas.getContext("2d");
+      const fitFolders = () => {
+        if (!table.isConnected) return;
+        for (const { pathText, folder } of folderCells) {
+          const style = getComputedStyle(pathText);
+          context.font = `${style.fontStyle} ${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+          const cell = pathText.parentElement;
+          const cellStyle = getComputedStyle(cell);
+          const siblingWidth = Array.from(cell.children).filter((child) => child !== pathText).reduce((total, child) => total + child.getBoundingClientRect().width, 0);
+          const width = cell.clientWidth - parseFloat(cellStyle.paddingLeft) - parseFloat(cellStyle.paddingRight) - siblingWidth;
+          if (context.measureText(folder).width <= width) { pathText.textContent = folder; continue; }
+          const parts = folder.split("/").filter(Boolean);
+          let visible = parts.pop() || folder;
+          while (parts.length && context.measureText(`…/${parts[parts.length - 1]}/${visible}`).width <= width) {
+            visible = `${parts.pop()}/${visible}`;
+          }
+          pathText.textContent = `…/${visible}`;
+        }
+      };
+      tableObserver = new ResizeObserver(fitFolders);
+      tableObserver.observe(table);
+      document.fonts.ready.then(fitFolders);
     }
 
     load();
