@@ -89,7 +89,7 @@
     return { source: key.slice(0, at), id: key.slice(at + 1) };
   };
 
-  // Kit > Kind > Item rows of one source. Kits keep the inventory order (`kits` is [{ id, name, description }]),
+  // Kit > Kind > Item rows of one source. Kits keep the inventory order (`kits` is [{ id, name }]),
   // kinds go Rules, Skills, Agents, and empty kits and kinds are left out. Each node lists the keys under it.
   // Item objects are copies whose `id` is the key and whose `rawId` is the ID the kit prints.
   function buildTree(items, kits, source) {

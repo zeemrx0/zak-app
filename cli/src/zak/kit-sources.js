@@ -7,8 +7,7 @@ const FILE = 'sources.json';
 const OLD_FILE = 'source-preference.json';
 const REPLACED = 'the single kit source setting was replaced; run zak kit source add <path>';
 const NO_SOURCE = 'add a kit source: zak kit source add <path>';
-// The registry lists the local kit folders zak installs from. Each entry is one kit source, named by the id
-// in the folder's z-kit.json.
+// The registry lists the local kit folders zak installs from. Each entry is one kit source, named by its folder.
 function validate(value) {
   if (!value || value.schema !== 1 || !Array.isArray(value.sources)) throw new Error('invalid kit source registry');
   const names = new Set();
@@ -53,7 +52,7 @@ function relocateSource(name, dir, env = process.env) {
   const kit = localSource(dir);
   const duplicate = sources.find(source => source.name !== name && source.path === kit.path);
   if (duplicate) throw new Error(`kit folder already registered as ${duplicate.name}: ${kit.path}`);
-  if (kit.name !== name) throw new Error(`kit folder declares id ${kit.name}, not ${name}`);
+  if (kit.name !== name) throw new Error(`kit folder is kit ${kit.name}, not ${name}`);
   const entry = { ...sources[index], path: kit.path };
   if (entry.path !== sources[index].path) { sources[index] = entry; writeSources(sources, env); }
   return entry;
@@ -65,11 +64,11 @@ function removeSource(name, env = process.env) {
     throw new Error(`uninstall the kits of ${name} first`);
   writeSources(sources.filter(source => source.name !== name), env);
 }
-// The source of a registered folder. Its z-kit.json must still declare the registered name.
+// The source of a registered folder. The folder must still resolve to the registered kit.
 function registeredSource(entry, localSource) {
   const source = localSource(entry.path);
   if (source.name !== entry.name)
-    throw new Error(`kit folder ${entry.path} now declares id ${source.name}, not ${entry.name}; remove and add the kit source again`);
+    throw new Error(`kit folder ${entry.path} is now kit ${source.name}, not ${entry.name}; remove and add the kit source again`);
   return source;
 }
 module.exports = { readSources, requireSources, addSource, relocateSource, removeSource, registeredSource };

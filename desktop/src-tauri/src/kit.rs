@@ -249,7 +249,7 @@ pub fn parse_sources(stdout: &str) -> Result<Value, String> {
     Ok(v)
 }
 
-/// `path` is one kit folder: a folder that holds z-kit.json. The UI adds several folders with one call each.
+/// `path` is one kit folder: a folder that holds skills, rules or agents folders. The UI adds several folders with one call each.
 pub fn source_add_args(path: &str) -> Result<Vec<String>, String> {
     let path = path.trim();
     if path.is_empty() || path.starts_with('-') {
@@ -497,10 +497,11 @@ mod tests {
 
     #[test]
     fn parses_source_list_with_an_invalid_source() {
-        let ok = r#"{"schema":1,"sources":[{"name":"z-agent-kit","path":"/k","version":"0.9.0","kits":[{"id":"general","name":"General","description":"d"}],"error":null},{"name":"gone","path":"/x","version":null,"kits":[],"error":"not a kit source"}]}"#;
+        let ok = r#"{"schema":1,"sources":[{"name":"general","path":"/k","version":null,"kits":[{"id":"general","name":"general"}],"error":null},{"name":"gone","path":"/x","version":null,"kits":[],"error":"not a kit source"}]}"#;
         let v = parse_sources(ok).unwrap();
         assert_eq!(v["sources"].as_array().unwrap().len(), 2);
         assert_eq!(v["sources"][1]["error"], "not a kit source");
+        assert!(v["sources"][0]["version"].is_null(), "a local source has no version");
         assert!(parse_sources(r#"{"schema":1,"sources":[]}"#).is_ok());
         assert!(parse_sources(r#"{"schema":2,"sources":[]}"#).is_err());
         assert!(parse_sources(r#"{"schema":1}"#).is_err());

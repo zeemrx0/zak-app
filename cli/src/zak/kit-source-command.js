@@ -6,9 +6,10 @@ const USAGE = 'usage: zak kit source list [--json] | add [<path>...] | relocate 
 // Reads one registered folder without packing it. A folder that no longer validates keeps its entry with an error.
 function describe(entry, deps) {
   try {
-    const { metadata, kit } = deps.readKit(entry.path);
-    if (kit.id !== entry.name) throw new Error(`the folder now declares id ${kit.id}; remove and add it again`);
-    return { name: entry.name, path: entry.path, version: String(metadata.version), kits: [kit], error: null };
+    const { kit } = deps.readKit(entry.path);
+    if (kit.id !== entry.name) throw new Error(`the folder is now kit ${kit.id}; remove and add it again`);
+    // A local kit has no version or description; `version` stays in the shape as null.
+    return { name: entry.name, path: entry.path, version: null, kits: [kit], error: null };
   } catch (error) { return { name: entry.name, path: entry.path, version: null, kits: [], error: error.message }; }
 }
 function list(args, env, deps) {
@@ -18,7 +19,7 @@ function list(args, env, deps) {
   if (!sources.length) { ui.info('Kit sources: not set; add one with zak kit source add <path>', { plain: true }); return 0; }
   for (const source of sources) {
     ui.info(source.error ? `${source.name}  ${source.path}  error: ${source.error}`
-      : `${source.name}  ${source.path}  v${source.version}  ${source.kits[0].name}`, { plain: true });
+      : `${source.name}  ${source.path}  ${source.kits[0].name}`, { plain: true });
   }
   return 0;
 }
@@ -69,7 +70,7 @@ async function kitSourceCommand(args, env = process.env, dependencies = {}) {
       if (!deps.readSources(env).some(source => source.name === name)) throw new Error(`unknown kit source: ${name}`);
       chosen = await deps.prompt().promptKitPath({ initialValue: deps.defaultLocalPath(deps.cwd),
         validate(input) { try { const { kit } = deps.readKit(path.resolve(deps.cwd, input || ''));
-          if (kit.id !== name) return `kit folder declares id ${kit.id}, not ${name}`;
+          if (kit.id !== name) return `kit folder is kit ${kit.id}, not ${name}`;
         } catch (error) { return error.message; } } });
       if (chosen === null) return 130;
     }

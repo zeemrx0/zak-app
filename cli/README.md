@@ -35,17 +35,29 @@ zak kit uninstall --source unity --target claude,codex
 options and update only the kit, not the CLI. Supported targets are `claude` and
 `codex`. Omit `--target` in a terminal to use the interactive picker.
 
-A source is one local kit folder: a folder that holds `z-kit.json`
-`{ "schema": 1, "id", "name", "description" }`. The `id` is the source name; the
-folder name does not matter. The folder sits directly in the `kits/` folder of its
-installer, whose `package.json` declares the version, `kitControlProtocol: 2` and
-`kitSelectionProtocol: 2`. The repository root is not a source: `add` refuses it
-and lists its kit folders. Two kit folders of one installer cannot declare the
-same id, and a source name can be registered only once. The source contract and
+A source is one local kit folder. It has no descriptor file: the folder name is the
+kit id, the kit name and the source name, and must match `^[a-z][a-z0-9-]*$`. zak
+searches the folder recursively for resource folders and checks their content: `skills`
+holds a child folder with a `SKILL.md` file, `rules` holds a `.md` file, and `agents`
+holds a `.md` file with a `name:` field in its leading `---` block. A same-named folder
+that fails its check is searched further, so `agents/agents` is found and a `README.md`
+in the `agents/` container does not hide the folders below it. Dot-folders,
+`node_modules` and `evals` are skipped, and a folder that cannot be read is an error. A
+folder without a resource folder is not a kit, and two resource folders of one kind are
+an error. The installer's `files` list must ship each kit folder whole; z-agent-kit
+uses `kits/*/**` less `evals`, `node_modules` and dot-folders, and zak's staging copy
+honors those `!` patterns. The folder sits
+directly in the `kits/` folder of its installer, whose `package.json` declares
+`kitControlProtocol: 2` and `kitSelectionProtocol: 2`. A kit has no version or
+description. zak packs the installer from a staging copy with npm pack, so the
+installer needs no `version`, and tags each packed snapshot `local-<12 hex>` from a
+sha256 of its content. `zak kit source list --json` reports `version: null`. The
+repository root is not a source: `add` refuses it and lists its kit folders. A source
+name can be registered only once. The source contract and
 kit layout are documented in the [z-agent-kit README](../../z-agent-kit/README.md).
 
 Use `zak kit source list [--json]`, `zak kit source add [<path>...]` and
-`zak kit source relocate <name> [<path>]` and `zak kit source remove <name>` to manage registered sources. Relocation requires a kit folder with the same id and keeps installed kits. `add` accepts several
+`zak kit source relocate <name> [<path>]` and `zak kit source remove <name>` to manage registered sources. Relocation requires a kit folder with the same name and keeps installed kits. `add` accepts several
 folders. It adds each valid one, reports each failure with its path and exits 1
 when any folder was not added. It prompts for a folder when run in a terminal
 without a path. The registry is stored as `sources.json` in zak’s state root. Remove a source only

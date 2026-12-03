@@ -17,8 +17,8 @@ test(`zak force policy restores and removes edited ${host} ${scope} files`, { sk
   for (const key of ['XDG_DATA_HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR']) delete env[key];
   const descriptor = resolveTarget({ host, scope, project, env, source: 'general' });
   const folder = path.join(KIT, 'kits/general');
-  const source = { name: 'general', repository: 'fixture/kit', distribution: 'local', transport: 'local', channel: 'stable', path: folder };
-  const handle = { pkg: KIT, snapshot: { id: 'a'.repeat(64), tag: 'v1.0.0', files: {} }, cleanup() {} };
+  const source = { name: 'general', repository: 'fixture/kit', distribution: 'local', transport: 'local', channel: 'local', path: folder };
+  const handle = { pkg: KIT, snapshot: { id: 'a'.repeat(64), tag: 'local-aaaaaaaaaaaa', files: {} }, cleanup() {} };
   let pin;
   const deps = {
     readPin: () => pin, writePin: value => { pin = value; }, removePin: () => { pin = undefined; },

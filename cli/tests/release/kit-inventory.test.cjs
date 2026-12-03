@@ -15,7 +15,7 @@ function fixture(t, { protocol = 2, status = 0, stdout = '{"schema":2,"source":{
     sources: [sources[0]],
     requireSources() { return deps.sources; },
     localSource(p) { calls.local.push(p); if (p === '/broken') throw new Error('local kit folder not found: /broken'); return { name: path.basename(p), distribution: 'local', path: p }; },
-    kitSnapshot(source, options) { calls.snapshot.push(options); return { pkg: dir, snapshot: { tag: 'v1.2.3' }, cleanup() { calls.cleanup++; } }; },
+    kitSnapshot(source, options) { calls.snapshot.push(options); return { pkg: dir, snapshot: { tag: 'local-123456789abc' }, cleanup() { calls.cleanup++; } }; },
     lockSources() { calls.locks++; },
     spawnSync(exe, args, options) { calls.spawn.push({ exe, args, options }); return { status, stdout, stderr: 'kit failed\n' }; },
   };
@@ -86,6 +86,6 @@ test('inventory rejects options that belong to other operations', async t => {
 });
 test('the protocol check names the kit tag', t => {
   const f = fixture(t, { protocol: 0 });
-  assert.throws(() => assertSelectionProtocol(f.dir, 'v9.9.9'), /kit source v9\.9\.9 does not support item selection/);
-  assert.throws(() => assertSelectionProtocol(path.join(f.dir, 'missing'), 'v9.9.9'), /does not support item selection/);
+  assert.throws(() => assertSelectionProtocol(f.dir, 'local-999999999999'), /kit source local-999999999999 does not support item selection/);
+  assert.throws(() => assertSelectionProtocol(path.join(f.dir, 'missing'), 'local-999999999999'), /does not support item selection/);
 });

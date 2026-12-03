@@ -16,10 +16,11 @@ const HELP = `zak — independent CLI and kit management
   zak kit source remove <name> (refused while kits of that source are installed)
 
 Kit sources: local kit folders registered with 'zak kit source add <path>...'. Clone the kit repository yourself.
-A kit folder holds z-kit.json; the id in it names the source. A repository root is not a source: add its kit
-folders, such as kits/general. Each path is added on its own; any failure makes the command exit 1.
-Install and update pack the folder's installer (the nearest parent with package.json and scripts/ship-kit.cjs)
-with npm pack, then install it like a release. The channel follows the installer's version.
+A kit folder holds skills, rules or agents folders; its folder name names the kit and the source. A repository
+root is not a source: add its kit folders, such as kits/general. Each path is added on its own; any failure makes
+the command exit 1. Install and update pack the folder's installer (the nearest parent with package.json and
+scripts/ship-kit.cjs) with npm pack, then install it like a release. A kit has no version: each packed snapshot is
+tagged local-<hash> from its content.
 Check and uninstall use the kit snapshot pinned at install time. Each source has its own lock and pin on every host.
 Kit options: [project] --target codex,claude --source <name> --kit <ids> --no-kit <ids> --global (-g) --json
   --source <name> picks the kit source. It is required when more than one source is registered.

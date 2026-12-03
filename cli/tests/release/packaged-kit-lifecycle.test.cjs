@@ -14,7 +14,7 @@ const NO_SOURCE = 'add a kit source: zak kit source add <path>';
 // A fake kit repository with the kit folders `kits` (default: one, `name`). Its installer writes one lock for the
 // --source-name zak passes.
 function fakeKit(dir, name, kits = [name]) {
-  writeKit(dir, { name: `${name}-repo`, kits, version: '9.0.0', repository: `https://github.com/${REPOSITORY}.git` });
+  writeKit(dir, { name: `${name}-repo`, kits, repository: `https://github.com/${REPOSITORY}.git` });
   fs.copyFileSync(path.join(ROOT, 'src/zak/kit-target-locator.js'), path.join(dir, 'target-locator.js'));
   fs.writeFileSync(path.join(dir, 'scripts/ship-kit.cjs'), `
 const fs=require('node:fs'),a=process.argv.slice(2);
@@ -58,12 +58,13 @@ test('packaged local lifecycle pins the local source and preserves read-only sta
   assert.equal(receipts(f).length, 0);
   const added = await f.zak('source', 'add', f.kit); assert.equal(added.code, 0, added.output);
   const shown = await f.zak('source', 'list', '--json'); assert.equal(shown.code, 0, shown.output);
-  assert.deepEqual(JSON.parse(shown.output), { schema: 1, sources: [{ name: 'alpha-kit', path: f.kit, version: '9.0.0',
-    kits: [{ id: 'alpha-kit', name: 'alpha-kit kit', description: 'alpha-kit description' }], error: null }] });
+  assert.deepEqual(JSON.parse(shown.output), { schema: 1, sources: [{ name: 'alpha-kit', path: f.kit, version: null,
+    kits: [{ id: 'alpha-kit', name: 'alpha-kit' }], error: null }] });
   const install = await f.command('install'); assert.equal(install.code, 0, install.output); noLeaks(install);
   const receipt = path.join(f.state, receipts(f)[0]), before = fs.readFileSync(receipt), pin = JSON.parse(before);
   assert.equal(pin.source.distribution, 'local'); assert.equal(pin.source.path, f.kit); assert.equal(pin.state, 'installed');
-  assert.equal(pin.source.name, 'alpha-kit');
+  assert.equal(pin.source.name, 'alpha-kit'); assert.equal(pin.source.channel, 'local');
+  assert.equal(pin.snapshot.tag, `local-${pin.snapshot.id.slice(0, 12)}`);
   assert.equal(fs.statSync(receipt).mode & 0o777, 0o600);
   const lock = path.join(f.project, '.claude/zak-lock-alpha-kit.json'), lockBefore = fs.readFileSync(lock);
   for (const [operation, extra] of [['check', []], ['install', ['--dry-run']], ['uninstall', ['--dry-run']]]) {
@@ -137,7 +138,7 @@ test('kit sources of one installer share one cache entry that outlives uninstall
   }
   const keys = entries(f.cache);
   assert.equal(keys.length, 1, 'one cache entry per installer root');
-  const channel = path.join(f.cache, keys[0], 'stable');
+  const channel = path.join(f.cache, keys[0], 'local');
   const generations = () => entries(channel).filter(name => /^[a-f0-9]{64}$/.test(name));
   assert.equal(generations().length, 1, 'one packed copy for both sources');
   const pins = receipts(f).map(name => JSON.parse(fs.readFileSync(path.join(f.state, name))));
@@ -233,7 +234,7 @@ test('real kit folders are added together, the repository root is refused, and e
   const added = await f.zak('source', 'add', realFolder('general'), realFolder('unity'), REAL_KIT);
   assert.equal(added.code, 1, added.output);
   assert.match(added.output, /Kit source general added/); assert.match(added.output, /Kit source unity added/);
-  assert.match(added.output, /has no z-kit\.json; pick a kit folder: .*kits\/general.*kits\/unity/);
+  assert.match(added.output, /is a kit repository; pick a kit folder: .*kits\/general.*kits\/unity/);
   const listed = await f.zak('source', 'list', '--json');
   assert.deepEqual(JSON.parse(listed.output).sources.map(source => [source.name, source.kits.map(kit => kit.id)]), [['general', ['general']], ['unity', ['unity']]]);
   const locks = ['general', 'unity'].map(name => path.join(f.project, `.claude/zak-lock-${name}.json`));
@@ -247,4 +248,27 @@ test('real kit folders are added together, the repository root is refused, and e
   assert.equal((await f.zak('source', 'remove', 'unity')).code, 0);
   assert.equal((await f.zak('uninstall', f.project, '--target', 'claude', '--source', 'general', '--json')).code, 0);
   assert.equal(receipts(f).length, 0);
+});
+test('a copy of the real installer packs and installs kit resources found at any depth', { skip: !REAL_KIT, timeout: 300000 }, async t => {
+  const f = fixture(t), repo = path.join(f.root, 'any-depth');
+  for (const rel of ['package.json', 'scripts', 'src', 'dist', 'README.md', 'LICENSE', 'kits/AGENTS.md', 'kits/README.md'])
+    if (fs.existsSync(path.join(REAL_KIT, rel))) fs.cpSync(path.join(REAL_KIT, rel), path.join(repo, rel), { recursive: true });
+  fs.symlinkSync(path.join(REAL_KIT, 'node_modules'), path.join(repo, 'node_modules'));
+  const write = (rel, text) => { fs.mkdirSync(path.dirname(path.join(repo, 'kits', rel)), { recursive: true }); fs.writeFileSync(path.join(repo, 'kits', rel), text); };
+  const skill = name => `---\nname: ${name}\ndescription: "Fixture skill ${name}."\n---\n# ${name}\n`;
+  write('foo/skills/z-foo-skill/SKILL.md', skill('z-foo-skill'));
+  write('foo/agents/README.md', '# Container notes\n');
+  write('foo/agents/rules/z-foo-rule.md', '---\ndescription: "Fixture rule."\nalwaysApply: true\n---\n# z-foo-rule\n');
+  write('foo/evals/run/installed/skills/z-copy/SKILL.md', skill('z-copy'));
+  write('bar/skills/z-bar-skill/SKILL.md', skill('z-bar-skill'));
+  const added = await f.zak('source', 'add', path.join(repo, 'kits/foo'), path.join(repo, 'kits/bar'));
+  assert.equal(added.code, 0, added.output);
+  const expected = { foo: ['.claude/rules/z-foo-rule.md', '.claude/skills/z-foo-skill/SKILL.md'], bar: ['.claude/skills/z-bar-skill/SKILL.md'] };
+  for (const [name, installed] of Object.entries(expected)) {
+    const result = await f.zak('install', f.project, '--target', 'claude', '--source', name, '--json');
+    assert.equal(result.code, 0, result.output);
+    const lock = JSON.parse(fs.readFileSync(path.join(f.project, `.claude/zak-lock-${name}.json`), 'utf8'));
+    assert.deepEqual(Object.keys(lock.files).sort(), installed);
+    for (const rel of installed) assert.ok(fs.existsSync(path.join(f.project, rel)), rel);
+  }
 });

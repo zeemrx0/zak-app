@@ -4,12 +4,11 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { validateSource } = require('../release/release-download');
 const { releaseRepository } = require('../release/release-metadata');
-const { unpack } = require('../release/archive-package');
 const { hash, files, safeParents } = require('./cli-safety');
 const { acquire } = require('./cli-lock');
 const { privateDirectory, readPrivate } = require('./kit-private-state');
 const { validateSnapshot } = require('./kit-source-pins');
-const { packLocal, declaresKit } = require('./kit-local-source');
+const { packLocal, declaresKit, localTag } = require('./kit-local-source');
 function envelope(pkg, receipt, cleanup = () => {}) {
   let metadata;
   try { metadata = JSON.parse(fs.readFileSync(path.join(pkg, 'package.json'), 'utf8')); }
@@ -55,16 +54,14 @@ async function kitPackage(source, refresh, env = process.env, options = {}) {
     const cached = load(root, source);
     if (cached && declaresKit(cached, source.name)) return options.envelope ? envelope(cached, readPrivate(path.join(root, 'cache.json'))) : cached;
   }
-  const { bytes, tag } = packLocal(source);
-  const id = hash(bytes);
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'zak-kit-'));
   let retained = false;
   try {
-    const pkg = unpack(bytes, path.join(temporary, 'unpacked'));
+    const { pkg, id, tag } = packLocal(source, path.join(temporary, 'unpacked'));
     let metadata;
     try { metadata = JSON.parse(fs.readFileSync(path.join(pkg, 'package.json'))); }
     catch (cause) { throw new Error('invalid kit metadata', { cause }); }
-    if (!declaresKit(pkg, source.name) || `v${metadata.version}` !== tag || releaseRepository(metadata) !== source.repository ||
+    if (!declaresKit(pkg, source.name) || tag !== localTag(id) || releaseRepository(metadata) !== source.repository ||
         !fs.existsSync(path.join(pkg, 'scripts/ship-kit.cjs'))) throw new Error('kit archive identity or entry point mismatch');
     const inventory = files(pkg);
     const receipt = { ...cacheIdentity(source), id, tag, files: inventory };

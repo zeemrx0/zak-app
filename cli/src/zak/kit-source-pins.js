@@ -5,7 +5,7 @@ const { acquire } = require('./cli-lock');
 const { validateSource } = require('../release/release-download');
 const { STABLE, BETA } = require('../release/release-metadata');
 const { LEGACY_LOCK_NAMES } = require('./kit-target-locator');
-const { NAME } = require('./kit-local-source');
+const { NAME, LOCAL_CHANNEL, LOCAL_TAG, localTag } = require('./kit-local-source');
 const { privateDirectory, readPrivate, writePrivate } = require('./kit-private-state');
 function validateDescriptor(value) {
   if (!value || value.schema !== 1 || !['codex', 'claude'].includes(value.host) ||
@@ -26,7 +26,7 @@ function stateRoot(env, create = false) {
 }
 function validateSnapshot(value) {
   if (!value || !/^[a-f0-9]{64}$/.test(value.id) || typeof value.tag !== 'string' ||
-      !(STABLE.test(value.tag.slice(1)) || BETA.test(value.tag.slice(1))) || !value.tag.startsWith('v') ||
+      !(LOCAL_TAG.test(value.tag) || value.tag.startsWith('v') && (STABLE.test(value.tag.slice(1)) || BETA.test(value.tag.slice(1)))) ||
       !value.files || typeof value.files !== 'object' || Array.isArray(value.files)) throw new Error('invalid pinned kit generation');
   for (const [rel, digest] of Object.entries(value.files)) {
     if (rel.includes('\\') || rel.includes('\0') || rel.split('/').some(part => !part || part === '.' || part === '..') ||
@@ -44,8 +44,9 @@ function validatePin(value, descriptor) {
       path.basename(value.descriptor.lockPath) !== `zak-lock-${value.source.name}.json`)
     throw new Error('invalid installed source identity');
   validateSnapshot(value.snapshot);
-  const version = value.snapshot.tag.slice(1);
-  if (!(value.source.channel === 'stable' ? STABLE : BETA).test(version))
+  const { tag, id } = value.snapshot;
+  if (value.source.channel === LOCAL_CHANNEL ? tag !== localTag(id)
+    : !tag.startsWith('v') || !(value.source.channel === 'stable' ? STABLE : BETA).test(tag.slice(1)))
     throw new Error('pinned kit channel mismatch');
   return value;
 }

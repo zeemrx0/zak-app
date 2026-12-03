@@ -23,7 +23,8 @@ async function request(url) {
 function validateSource(source, env = process.env) {
   validateGithubRepository(source.repository);
   if (source.transport === 'local' || source.distribution === 'local') {
-    if (source.transport !== 'local' || source.distribution !== 'local' || !['stable', 'beta'].includes(source.channel) ||
+    // Local sources use the local channel. Pins written while local kits had versions keep stable or beta.
+    if (source.transport !== 'local' || source.distribution !== 'local' || !['local', 'stable', 'beta'].includes(source.channel) ||
         typeof source.path !== 'string' || !path.isAbsolute(source.path)) throw new Error('invalid local kit source');
     return;
   }

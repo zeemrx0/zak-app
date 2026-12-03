@@ -55,7 +55,7 @@
       const intro = el(
         "p",
         {},
-        "Each folder must be a kit folder: it holds z-kit.json, such as kits/general in a z-agent-kit checkout. A repository root is not a kit folder. Each folder is added on its own, and any that zak rejects show its message."
+        "Each folder must be a kit folder: it holds skills, rules or agents folders, such as kits/general in a z-agent-kit checkout. The folder name names the kit. A repository root is not a kit folder. Each folder is added on its own, and any that zak rejects show its message."
       );
       let added = 0;
       const ctl = zak.sheet({
@@ -107,7 +107,7 @@
       const path = paths[0];
       const ctl = zak.sheet({
         title: `Use this folder for “${source.name}”?`, subtitle: path, subtitleMono: true,
-        content: el("p", {}, `The folder must be a kit folder whose z-kit.json declares id ${source.name}. Installed kits stay.`),
+        content: el("p", {}, `The folder must be a kit folder named ${source.name}. Installed kits stay.`),
         confirm: { label: "Change Folder" },
         onConfirm: async () => { await invoke("kit_source_relocate", { name: source.name, path }); },
       });

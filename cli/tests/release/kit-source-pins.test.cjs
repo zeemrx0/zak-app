@@ -5,14 +5,15 @@ const os = require('node:os');
 const path = require('node:path');
 const { writePrivate } = require('../../src/zak/kit-private-state');
 const { resolveTarget } = require('../../src/zak/kit-target-locator');
+const { localTag } = require('../../src/zak/kit-local-source');
 const { pinKey, stateRoot, readPin, writePin, removePin, legacyPin, pinsOfSource, lockSources } = require('../../src/zak/kit-source-pins');
 function fixture(t) {
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zak-pins-')));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const env = { HOME: home }, descriptor = resolveTarget({ host: 'codex', scope: 'project', project: home, env, source: 'fixture-kit' });
-  const source = { name: 'fixture-kit', repository: 'official/fixture-kit', transport: 'local', channel: 'stable',
+  const source = { name: 'fixture-kit', repository: 'official/fixture-kit', transport: 'local', channel: 'local',
     distribution: 'local', path: path.join(home, 'kit') };
-  const snapshot = { id: 'a'.repeat(64), tag: 'v1.0.0', files: { 'package.json': 'b'.repeat(64),
+  const snapshot = { id: 'a'.repeat(64), tag: localTag('a'.repeat(64)), files: { 'package.json': 'b'.repeat(64),
     'scripts/ship-kit.cjs': 'c'.repeat(64), 'src/installer/cli/kit-control.js': 'd'.repeat(64) } };
   const pin = { schema: 1, state: 'pending', operation: 'install', descriptor, source, snapshot };
   return { env, home, descriptor, pin };
@@ -59,6 +60,9 @@ test('receipt validation rejects traversal, incompatible protocol, and source co
     { ...f.pin, source: { ...f.pin.source, name: 'other-kit' } },
     { ...f.pin, source: { ...f.pin.source, transport: 'curl', distribution: 'public' } },
     { ...f.pin, source: { ...f.pin.source, channel: 'beta' } },
+    { ...f.pin, source: { ...f.pin.source, channel: 'remote' } },
+    { ...f.pin, snapshot: { ...f.pin.snapshot, tag: localTag('b'.repeat(64)) } },
+    { ...f.pin, snapshot: { ...f.pin.snapshot, tag: 'v1.0.0' } },
     { ...f.pin, snapshot: { ...f.pin.snapshot, files: { ...f.pin.snapshot.files, '../escape': 'e'.repeat(64) } } },
     { ...f.pin, snapshot: { ...f.pin.snapshot, files: { 'package.json': 'b'.repeat(64) } } },
     { ...f.pin, descriptor: { ...f.descriptor, project: null } }]) assert.throws(() => writePin(pin, f.env));
@@ -85,4 +89,12 @@ test('concurrent mutations serialize and a pending source survives interruption'
   finally { release(); }
   assert.equal(readPin(f.descriptor, f.env).state, 'pending');
   const next = lockSources(f.env); next();
+});
+test('pins written while local kits had versions stay readable with their channel and v<version> tag', t => {
+  const f = fixture(t);
+  const legacy = { ...f.pin, source: { ...f.pin.source, channel: 'stable' }, snapshot: { ...f.pin.snapshot, tag: 'v1.0.0' } };
+  writePin(legacy, f.env);
+  assert.deepEqual(readPin(f.descriptor, f.env), legacy);
+  for (const pin of [{ ...legacy, source: { ...legacy.source, channel: 'beta' } },
+    { ...legacy, snapshot: { ...legacy.snapshot, tag: localTag('a'.repeat(64)) } }]) assert.throws(() => writePin(pin, f.env), /channel mismatch/);
 });
