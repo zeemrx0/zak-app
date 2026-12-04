@@ -21,6 +21,7 @@
     orig: {},
     sel: null,
     filter: "all",
+    sort: { key: "agent", dir: 1 },
     q: "",
     chains: {},
     chainError: null,
@@ -228,6 +229,15 @@
       if (M.filter === "configured") return !isEmpty(M.rows[n]);
       if (M.filter === "unconfigured") return isEmpty(M.rows[n]);
       return true;
+    }).sort((a, b) => {
+      const group = Number((M.sources[a] || []).includes("builtin")) - Number((M.sources[b] || []).includes("builtin"));
+      if (group) return group;
+      if (M.sort.key === "agent") return M.sort.dir * a.localeCompare(b);
+      const value = (n) => M.sort.key === "inherit" ? M.rows[n].inherit : (effective(n).model || [])[0]?.id || "";
+      const x = value(a);
+      const y = value(b);
+      if (!x || !y) return Number(!x) - Number(!y) || a.localeCompare(b);
+      return M.sort.dir * x.localeCompare(y) || a.localeCompare(b);
     });
   }
 
@@ -242,7 +252,13 @@
     ui.rowRefs = {};
     const names = visibleNames();
     ui.tbody.replaceChildren();
+    const builtinCount = names.filter((n) => (M.sources[n] || []).includes("builtin")).length;
+    let builtinHeader = false;
     for (const n of names) {
+      if (!builtinHeader && (M.sources[n] || []).includes("builtin")) {
+        ui.tbody.append(el("tr", { class: "models-group" }, el("th", { colspan: "3", scope: "rowgroup", text: `Built-in agents · ${builtinCount}` })));
+        builtinHeader = true;
+      }
       const mark = el("span", { class: "mark", title: "Changed", hidden: true }, el("span", { class: "sr", text: "Changed" }));
       const model = el("td");
       const inherit = el("td");
@@ -441,7 +457,7 @@
 
   function edit(name, mutate, focusKey) {
     mutate();
-    paintRow(name);
+    paintBody();
     paintInspector(focusKey);
     paintToolbar();
     schedulePreview();
@@ -637,10 +653,27 @@
 
     const tbody = el("tbody");
     const emptyEl = el("p", { class: "table-empty", hidden: true });
+    const headers = [["agent", "Agent"], ["inherit", "Inherit"], ["model", "Model"]].map(([key, label]) => {
+      const button = el("button", { type: "button", class: "models-sort" });
+      const th = el("th", { scope: "col" }, button);
+      const update = () => {
+        const active = M.sort.key === key;
+        if (active) th.setAttribute("aria-sort", M.sort.dir === 1 ? "ascending" : "descending");
+        else th.removeAttribute("aria-sort");
+        button.textContent = label + (active ? (M.sort.dir === 1 ? " ▲" : " ▼") : "");
+      };
+      button.addEventListener("click", () => {
+        M.sort = { key, dir: M.sort.key === key ? -M.sort.dir : 1 };
+        headers.forEach((h) => h.update());
+        paintBody();
+      });
+      update();
+      return { th, update };
+    });
     const table = el(
       "table",
       { class: "table models-table" },
-      el("thead", {}, el("tr", {}, ...["Agent", "Inherit", "Model"].map((t) => el("th", { scope: "col", text: t })))),
+      el("thead", {}, el("tr", {}, ...headers.map((h) => h.th))),
       tbody
     );
     const banner = el("div", { class: "banner-slot" });
