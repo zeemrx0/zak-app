@@ -287,8 +287,111 @@
     ui.empty.textContent = M.names.length ? "No agents match." : "No agents found.";
   }
 
+  // One viewport-positioned picker is shared by all model fields.
+  let closePicker = null;
+  let pickerSerial = 0;
+  function modelPicker(ids, selected, label, key, onPick, custom) {
+    const button = el("button", { type: "button", class: "field model-trigger" + (selected ? " mono" : ""), "aria-label": label, "aria-haspopup": "listbox", "aria-expanded": "false", "data-key": key, title: selected || null }, el("span", { text: selected || "Add model…" }), icon("chevron"));
+    button.addEventListener("click", () => {
+      if (closePicker) {
+        const wasOpen = button.getAttribute("aria-expanded") === "true";
+        closePicker();
+        if (wasOpen) return;
+      }
+      const serial = ++pickerSerial;
+      const listId = `model-list-${serial}`;
+      const search = el("input", { class: "field model-search", type: "search", placeholder: "Search models", "aria-label": "Search models", "aria-controls": listId, autocomplete: "off", spellcheck: "false" });
+      const list = el("div", { class: "model-list", role: "listbox", id: listId, "aria-label": label });
+      const popup = el("div", { class: "model-popup" }, search, list);
+      document.body.append(popup);
+      button.setAttribute("aria-expanded", "true");
+      let options = [];
+      let highlight = -1;
+      const sorted = [...new Set(ids)].sort((a, b) => a.split("/")[0].localeCompare(b.split("/")[0]) || a.localeCompare(b));
+      function updateHighlight(index, scroll) {
+        highlight = index;
+        options.forEach((o, i) => o.classList.toggle("highlight", i === index));
+        if (index >= 0) {
+          search.setAttribute("aria-activedescendant", options[index].id);
+          if (scroll) options[index].scrollIntoView({ block: "nearest" });
+        } else search.removeAttribute("aria-activedescendant");
+      }
+      function choose(value) {
+        closePicker();
+        onPick(value);
+      }
+      function draw() {
+        list.replaceChildren();
+        options = [];
+        const matches = sorted.filter((id) => id.toLowerCase().includes(search.value.toLowerCase()));
+        let provider = null;
+        for (const id of matches) {
+          const group = id.split("/")[0];
+          if (group !== provider) {
+            provider = group;
+            list.append(el("div", { class: "model-group", role: "presentation", text: group }));
+          }
+          const option = el("div", { class: "model-option", id: `model-option-${serial}-${options.length}`, role: "option", "aria-selected": String(id === selected), on: { click: () => choose(id) } }, el("span", { class: "model-tick", "aria-hidden": "true", text: id === selected ? "✓" : "" }), el("span", { text: id }));
+          options.push(option);
+          list.append(option);
+        }
+        if (!matches.length) list.append(el("div", { class: "model-empty", text: "No models match." }));
+        if (custom) {
+          const option = el("div", { class: "model-option model-custom", id: `model-option-${serial}-${options.length}`, role: "option", "aria-selected": "false", text: "Custom model…", on: { click: () => choose(CUSTOM) } });
+          options.push(option);
+          list.append(option);
+        }
+        const current = matches.indexOf(selected);
+        updateHighlight(current >= 0 ? current : (options.length ? 0 : -1), false);
+      }
+      const outside = (e) => { if (!popup.contains(e.target) && !button.contains(e.target)) closePicker(); };
+      const close = (focus) => {
+        if (closePicker !== close) return;
+        closePicker = null;
+        observer.disconnect();
+        document.removeEventListener("pointerdown", outside, true);
+        window.removeEventListener("resize", closeOnMove);
+        document.removeEventListener("scroll", closeOnMove, true);
+        popup.remove();
+        button.setAttribute("aria-expanded", "false");
+        if (focus) button.focus();
+      };
+      const closeOnMove = (e) => { if (!popup.contains(e.target)) close(); };
+      const observer = new MutationObserver(() => { if (!button.isConnected) close(); });
+      closePicker = close;
+      observer.observe(document.body, { childList: true, subtree: true });
+      document.addEventListener("pointerdown", outside, true);
+      window.addEventListener("resize", closeOnMove);
+      document.addEventListener("scroll", closeOnMove, true);
+      search.addEventListener("input", draw);
+      search.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          if (options.length) updateHighlight((highlight + (e.key === "ArrowDown" ? 1 : -1) + options.length) % options.length, true);
+        } else if (e.key === "Enter" && highlight >= 0) {
+          e.preventDefault();
+          options[highlight].click();
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          close(true);
+        } else if (e.key === "Tab") close(true);
+      });
+      draw();
+      const rect = button.getBoundingClientRect();
+      popup.style.width = Math.min(Math.max(rect.width, 240), window.innerWidth - 16) + "px";
+      popup.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - popup.offsetWidth - 8)) + "px";
+      const height = popup.offsetHeight;
+      popup.style.top = (rect.bottom + height + 8 <= window.innerHeight ? rect.bottom + 4 : Math.max(4, rect.top - height - 4)) + "px";
+      search.focus();
+      if (selected && highlight >= 0) options[highlight].scrollIntoView({ block: "nearest" });
+    });
+    return button;
+  }
+
   // ---- inspector ----
   function paintInspector(focusKey) {
+    if (closePicker) closePicker();
     const box = ui.inspector;
     box.replaceChildren();
     const name = M.sel;
@@ -309,18 +412,12 @@
       const sel = el("select", { class: "field chain-effort", "aria-label": `Effort for ${m.id}`, "data-key": `eff${i}` }, ...efforts.map((x) => el("option", { value: x, text: x })));
       sel.value = cur;
       sel.addEventListener("change", () => edit(name, () => (m.thinking = sel.value), `eff${i}`));
-      const ids = [m.id, ...(M.data.models || []).filter((x) => x !== m.id && !r.model.some((e) => e.id === x))];
-      const idSel = el("select", { class: "field mono", "aria-label": `Model ${i + 1}`, title: m.id, "data-key": `id${i}` }, ...ids.map((x) => el("option", { value: x, text: x })));
-      idSel.value = m.id;
-      idSel.addEventListener("change", () =>
-        edit(
-          name,
-          () => {
-            if (r.active === m.id) r.active = idSel.value;
-            m.id = idSel.value;
-          },
-          `id${i}`
-        )
+      const ids = [m.id, ...(M.data.models || []).filter((x) => !r.model.some((e, j) => j !== i && e.id === x))];
+      const idSel = modelPicker(ids, m.id, `Model ${i + 1}`, `id${i}`, (id) =>
+        edit(name, () => {
+          if (r.active === m.id) r.active = id;
+          m.id = id;
+        }, `id${i}`)
       );
       const grip = el("span", { class: "grip", role: "button", tabindex: "0", title: "Drag to reorder (Alt+Up or Alt+Down)", "aria-label": `Reorder ${m.id}. Alt+Up or Alt+Down moves it.`, "data-key": `grip${i}` }, icon("grip"));
       const li = el("li", { class: "chain-item" }, grip, idSel, sel, iconBtn("x", "Remove", false, () => removeModel(name, i), `rm${i}`));
@@ -333,14 +430,12 @@
       chain.append(li);
     });
     const known = (M.data.models || []).filter((m) => !r.model.some((e) => e.id === m));
-    const pick = el("select", { class: "field", "aria-label": "Add a model", "data-key": "pick" }, el("option", { value: "", text: "Add model…" }), ...known.map((m) => el("option", { value: m, text: m })), el("option", { value: CUSTOM, text: "Custom model…" }));
-    pick.addEventListener("change", () => {
-      if (pick.value === CUSTOM) {
-        pick.value = "";
+    const pick = modelPicker(known, "", "Add a model", "pick", (id) => {
+      if (id === CUSTOM) {
         customRow.hidden = false;
         free.focus();
-      } else if (pick.value) addModel(name, pick.value, "pick");
-    });
+      } else addModel(name, id, "pick");
+    }, true);
     const free = el("input", { class: "field mono", type: "text", placeholder: "provider/model-id", "aria-label": "Custom model id", autocomplete: "off", spellcheck: "false", "data-key": "free" });
     const err = el("p", { class: "field-error", role: "alert", hidden: true });
     const addFree = () => {
