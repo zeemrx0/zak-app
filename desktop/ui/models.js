@@ -411,12 +411,13 @@
       if (!efforts.includes(cur)) efforts.push(cur);
       const sel = el("select", { class: "field chain-effort", "aria-label": `Effort for ${m.id}`, "data-key": `eff${i}` }, ...efforts.map((x) => el("option", { value: x, text: x })));
       sel.value = cur;
-      sel.addEventListener("change", () => edit(name, () => (m.thinking = sel.value), `eff${i}`));
+      sel.addEventListener("change", () => edit(name, row => (row.model[i].thinking = sel.value), `eff${i}`));
       const ids = [m.id, ...(M.data.models || []).filter((x) => !r.model.some((e, j) => j !== i && e.id === x))];
       const idSel = modelPicker(ids, m.id, `Model ${i + 1}`, `id${i}`, (id) =>
-        edit(name, () => {
-          if (r.active === m.id) r.active = id;
-          m.id = id;
+        edit(name, row => {
+          const entry = row.model[i];
+          if (row.active === entry.id) row.active = id;
+          entry.id = id;
         }, `id${i}`)
       );
       const grip = el("span", { class: "grip", role: "button", tabindex: "0", title: "Drag to reorder (Alt+Up or Alt+Down)", "aria-label": `Reorder ${m.id}. Alt+Up or Alt+Down moves it.`, "data-key": `grip${i}` }, icon("grip"));
@@ -479,7 +480,7 @@
     const activeIds = r.active && !chainIds.includes(r.active) ? [...chainIds, r.active] : chainIds;
     const activeSel = el("select", { class: "field", id: "ins-active", "data-key": "active" }, el("option", { value: "", text: "Automatic (first usable)" }), ...activeIds.map((x) => el("option", { value: x, text: x })));
     activeSel.value = r.active;
-    activeSel.addEventListener("change", () => edit(name, () => (r.active = activeSel.value), "active"));
+    activeSel.addEventListener("change", () => edit(name, row => (row.active = activeSel.value), "active"));
     box.append(el("h3", {}, el("label", { for: "ins-active", text: "Active model" })), activeSel);
 
     // inherit
@@ -487,11 +488,11 @@
     if (r.inherit && !inh.includes(r.inherit)) inh.push(r.inherit);
     const inhSel = el("select", { class: "field", id: "ins-inherit", "data-key": "inherit" }, el("option", { value: "", text: "None" }), ...inh.map((x) => el("option", { value: x, text: x })));
     inhSel.value = r.inherit;
-    inhSel.addEventListener("change", () => edit(name, () => (r.inherit = inhSel.value), "inherit"));
+    inhSel.addEventListener("change", () => edit(name, row => (row.inherit = inhSel.value), "inherit"));
     box.append(el("h3", {}, el("label", { for: "ins-inherit", text: "Inherit" })), inhSel);
 
     box.append(
-      el("div", { class: "inspector-foot" }, el("button", { class: "btn", type: "button", text: "Clear alias", disabled: isEmpty(r), "data-key": "clear", on: { click: () => edit(name, () => Object.assign(r, emptyRow()), "pick") } }))
+      el("div", { class: "inspector-foot" }, el("button", { class: "btn", type: "button", text: "Clear alias", disabled: isEmpty(r), "data-key": "clear", on: { click: () => edit(name, row => Object.assign(row, emptyRow()), "pick") } }))
     );
     if (focusKey) {
       const t = box.querySelector(`[data-key="${focusKey}"]`) || box.querySelector("[data-key]");
@@ -551,7 +552,8 @@
   }
 
   function edit(name, mutate, focusKey) {
-    mutate();
+    // A preview can rebuild the rows while the inspector is open.
+    mutate(M.rows[name]);
     paintBody();
     paintInspector(focusKey);
     paintToolbar();
@@ -561,18 +563,17 @@
     const m = M.rows[name].model;
     const to = i + d;
     if (to < 0 || to >= m.length || !d) return;
-    edit(name, () => m.splice(to, 0, m.splice(i, 1)[0]), `grip${to}`);
+    edit(name, row => row.model.splice(to, 0, row.model.splice(i, 1)[0]), `grip${to}`);
   }
   const removeModel = (name, i) =>
     edit(
       name,
-      () => {
-        const r = M.rows[name];
-        if (r.model.splice(i, 1)[0].id === r.active) r.active = "";
+      row => {
+        if (row.model.splice(i, 1)[0].id === row.active) row.active = "";
       },
       "pick"
     );
-  const addModel = (name, id, key) => edit(name, () => M.rows[name].model.push({ id, thinking: DEFAULT_EFFORT }), key);
+  const addModel = (name, id, key) => edit(name, row => row.model.push({ id, thinking: DEFAULT_EFFORT }), key);
 
   // ---- toolbar, banner, save ----
   function paintToolbar() {
