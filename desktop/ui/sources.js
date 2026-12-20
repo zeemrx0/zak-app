@@ -8,13 +8,13 @@
   function render(container) {
     container.replaceChildren();
     const st = { sources: null, loading: true, error: null, message: null, busy: false };
-    const body = el("div", { class: "page-body install-page" });
+    const body = el("div", { class: "page-body sources-page" });
     const addBtn = el("button", { class: "btn primary", type: "button", text: "Add Source…", on: { click: add } });
     container.append(
       el(
         "div",
         { class: "toolbar", "data-tauri-drag-region": true },
-        el("div", { class: "titles", "data-tauri-drag-region": true }, el("h1", { text: "Kit Sources" }), el("p", { class: "sub", text: "Kit folders zak installs from, such as kits/general in a clone of z-agent-kit." })),
+        el("div", { class: "titles", "data-tauri-drag-region": true }, el("h1", { text: "Kit Sources" }), el("p", { class: "sub", text: "Local folders shared by global and project installs." })),
         el("div", { class: "actions" }, addBtn)
       ),
       body
@@ -37,7 +37,7 @@
       if (live()) paint();
     }
 
-    // The installs pages cache the kit items per location. Drop them so the next open reads the new list.
+    // Refresh locks now. Each location rereads the source list when opened.
     const changed = () => zak.refreshInstalls();
 
     // Adds every chosen folder on its own. Each row shows its outcome; added folders stay added when others fail.
@@ -55,7 +55,7 @@
       const intro = el(
         "p",
         {},
-        "Each folder must be a kit folder: it holds skills, rules or agents folders, such as kits/general in a z-agent-kit checkout. The folder name names the kit. A repository root is not a kit folder. Each folder is added on its own, and any that zak rejects show its message."
+        "Choose folders containing skills, rules or agents, such as kits/general. Each folder is registered separately. Adding a source leaves existing installs unchanged."
       );
       let added = 0;
       const ctl = zak.sheet({
@@ -99,12 +99,11 @@
     }
 
     async function relocate(source) {
-      let paths;
-      try { paths = await zak.pickFolders(); } catch (e) {
+      let path;
+      try { path = await zak.pickFolder(); } catch (e) {
         st.message = { kind: "error", text: errText(e) }; return paint();
       }
-      if (!paths.length) return;
-      const path = paths[0];
+      if (!path) return;
       const ctl = zak.sheet({
         title: `Use this folder for “${source.name}”?`, subtitle: path, subtitleMono: true,
         content: el("p", {}, `The folder must be a kit folder named ${source.name}. Installed kits stay.`),
@@ -123,7 +122,7 @@
         title: `Remove “${source.name}”?`,
         subtitle: source.path,
         subtitleMono: true,
-        content: el("p", {}, "Installed kits stay. zak refuses while kits from this source are installed."),
+        content: el("p", {}, "Removing this source leaves its folder on disk. Uninstall its kits from every host first."),
         confirm: { label: "Remove Source", danger: true },
         onConfirm: async () => {
           await invoke("kit_source_remove", { name: source.name });
@@ -157,13 +156,16 @@
       const pathText = el("span", { class: "source-path-tail", text: folder });
       folderCells.push({ pathText, folder });
       const main = el("tr", {},
-        el("th", { scope: "row", title: kits }, source.error ? el("span", { class: "dot red source-dot" }) : null, kits),
+        el("th", { scope: "row", title: kits }, el("span", { class: "source-title" }, zak.icon("cube"), el("span", { text: kits }))),
         el("td", { class: "mono muted", text: source.name, title: source.name }),
-        el("td", { class: "num", text: source.version || "—" }),
+        el("td", { class: "num", text: source.version || "Local" }),
         el("td", { class: "mono source-path", title: source.path }, pathText),
-        el("td", { class: "source-actions" }, source.error ? el("button", { class: "btn", type: "button", text: "Change Folder…", "aria-label": `Change folder for ${source.name}`, on: { click: () => relocate(source) } }) : null, el("div", { class: "menu-wrap" }, menu))
+        el("td", { class: "source-actions" }, el("div", { class: "menu-wrap" }, menu))
       );
-      return source.error ? [main, el("tr", { class: "source-error-row" }, el("td", { colspan: "5" }, el("div", { class: "banner error", role: "alert" }, el("div", { class: "banner-body", text: source.error }))))] : [main];
+      if (!source.error) return [main];
+      const change = el("button", { class: "btn", type: "button", text: "Change Folder…",
+        "aria-label": `Change folder for ${source.name}`, on: { click: () => relocate(source) } });
+      return [main, el("tr", { class: "source-error-row" }, el("td", { colspan: "5" }, zak.banner("error", source.error, [change])))];
     }
 
     function paint() {
@@ -172,6 +174,7 @@
       folderCells = [];
       body.replaceChildren();
       addBtn.disabled = st.loading || !!st.error;
+      addBtn.hidden = !st.loading && !st.error && !st.sources?.length;
       if (st.loading) return body.append(el("p", { class: "loading", text: "Reading kit sources…" }));
       if (st.error) {
         return body.append(
@@ -187,10 +190,13 @@
       const parent = commonParent(st.sources);
       const head = el("tr", {}, ...["Kit", "Source", "Version", "Folder", ""].map((t) => el("th", { scope: "col", text: t })));
       const table = el("table", { class: "table sources-table" }, el("thead", {}, head), el("tbody", {}, ...st.sources.flatMap((source) => row(source, parent))));
+      const errors = st.sources.filter(source => source.error).length;
       body.append(
+        el("div", { class: "sources-heading" }, el("h2", { class: "section-title", text: plural(st.sources.length, "registered folder") }),
+          errors ? el("span", { class: "bad small", text: `${errors} need attention` }) : null),
         el("div", { class: "group" }, table),
         parent ? el("p", { class: "help" }, "All folders are in ", el("span", { class: "mono source-parent" }, ...parent.split("/").flatMap((part, index) => index ? ["/", el("wbr"), part] : [part]))) : null,
-        el("p", { class: "help", text: "A source that zak cannot read stays listed until you change its folder or remove it." })
+        el("p", { class: "help", text: "Use the row menu to move a source or remove it from the registry. Existing installs keep their files." })
       );
       const canvas = document.createElement("canvas");
       const context = canvas.getContext("2d");

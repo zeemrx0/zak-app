@@ -39,6 +39,51 @@
     return button;
   }
 
+  // A single tab stop for the selected host. Navigation follows actual layout, including
+  // compact grids with more than one row and incomplete last rows.
+  function hostSelector(hosts, selected, onSelect) {
+    const node = el("div", { class: "host-selector" + (hosts.length > 2 ? " compact" : ""),
+      role: "group", "aria-label": zak.plural(hosts.length, "host") });
+    const cards = hosts.map(h => {
+      const dot = el("span", { class: "dot off" });
+      const text = el("span", { class: "status-text" });
+      const cell = el("span", { class: "state" }, dot, text);
+      const subtitle = el("span", { class: "host-meta num" });
+      const pending = el("span", { class: "pending-label" });
+      const button = el("button", { class: "host-option", type: "button", "aria-controls": "host-editor",
+        "aria-pressed": String(selected === h.id), tabindex: selected === h.id ? "0" : "-1" },
+        el("span", { class: "host-title" }, el("strong", { text: h.label }), cell),
+        el("span", { class: "host-detail" }, subtitle, pending));
+      button.addEventListener("click", () => {
+        if (button.getAttribute("aria-pressed") === "true") return;
+        for (const card of cards) {
+          const active = card.button === button;
+          card.button.setAttribute("aria-pressed", String(active));
+          card.button.tabIndex = active ? 0 : -1;
+        }
+        onSelect(h.id);
+        button.scrollIntoView({ block: "nearest" });
+      });
+      node.append(button);
+      return { h, button, dot, text, cell, subtitle, pending };
+    });
+    node.addEventListener("keydown", e => {
+      const index = cards.findIndex(card => card.button === e.target);
+      if (index < 0) return;
+      const firstRow = cards[0].button.offsetTop;
+      const columns = cards.filter(card => card.button.offsetTop === firstRow).length;
+      const next = T.hostIndex(index, e.key, cards.length, columns);
+      if (next == null) return;
+      e.preventDefault();
+      cards[next].button.click();
+      cards[next].button.focus();
+    });
+    requestAnimationFrame(() => {
+      if (node.isConnected) node.querySelector('[aria-pressed="true"]')?.scrollIntoView({ block: "nearest" });
+    });
+    return { node, cards };
+  }
+
   // The switch that makes this host copy another host's selection. `reason` explains a disabled switch.
   function linkRow({ hostId, otherLabel, on, disabled, reason, onChange }) {
     const box = el("input", {
@@ -55,7 +100,7 @@
     return el(
       "div",
       { class: "link-row" },
-      el("div", { class: "link-copy" }, el("label", { for: `link-${hostId}`, class: "link-label", text: `Follow ${otherLabel}` }), el("span", { class: "muted", text: `Installs the same items as ${otherLabel} in every source.` })),
+      icon("chain"), el("div", { class: "link-copy" }, el("label", { for: `link-${hostId}`, class: "link-label", text: `Follow ${otherLabel}` }), el("span", { class: "muted", text: `Use the saved selection from ${otherLabel} for shared sources.` })),
       reason ? el("span", { class: "muted link-reason", text: reason }) : null,
       box
     );
@@ -74,12 +119,22 @@
     // `trail` has one flag per level below the source row: whether that level's row has later siblings. Its length is the row's depth; the last flag is the row's own.
     const guides = (trail) =>
       trail.map((later, i) => el("span", { class: "tree-guide" + (i === trail.length - 1 ? (later ? " tee" : " end") : later ? " pass" : ""), "aria-hidden": "true" }));
+    const statusLabel = state => {
+      if (state?.kind === "failed") return "Check failed";
+      if (state?.kind === "changes") return zak.plural(state.count, "change");
+      if (state?.kind === "lockonly") return "Lock update";
+      if (state?.kind === "insync") return "In sync";
+      if (state?.kind === "checking") return "Checking…";
+      return "";
+    };
     const nodeRow = (node, trail, name, label, note, sourceState) => {
       const state = T.nodeState(node.ids, checked);
       const open = expanded.has(node.key);
+      const staged = node.ids.filter(ctx.changed).length;
+      const status = statusLabel(sourceState);
       return el(
         "div",
-        { class: "tree-row node" },
+        { class: "tree-row node" + (trail.length ? "" : " tree-root") },
         ...guides(trail),
         disclosure(hostId, node.key, name, open, ctx.onExpand),
         el(
@@ -94,10 +149,11 @@
             title: ctx.reason || "",
             onChange: () => ctx.onNode(node.ids),
           }),
-          el("span", { class: "tree-name", text: name }),
+          el("span", { class: "tree-name", text: name, title: name }),
           note ? el("span", { class: "muted tree-note", text: note, title: note }) : null
         ),
-        sourceState && ["failed", "changes", "lockonly"].includes(sourceState.kind) ? el("span", { class: "dot " + (sourceState.kind === "failed" ? "red" : "amber"), title: sourceState.detail || "Pending changes" }) : null,
+        staged ? el("span", { class: "pending-label", text: `${staged} staged` }) : null,
+        status ? el("span", { class: "source-check " + sourceState.kind, title: sourceState.detail || status, text: status }) : null,
         el("span", { class: "muted num tree-count", text: `${countOf(node.ids)} of ${node.ids.length}` })
       );
     };
@@ -136,8 +192,9 @@
                     title: isLocked ? `Required by ${list}` : ctx.reason || "",
                     onChange: (on) => ctx.onItem(item.id, on),
                   }),
-                  el("span", { class: "tree-name", text: item.label })
+                  el("span", { class: "tree-name", text: item.label, title: item.rawId })
                 ),
+                ctx.changed(item.id) ? el("span", { class: "pending-label" + (checked.has(item.id) ? "" : " bad"), text: checked.has(item.id) ? "Add" : "Remove" }) : null,
                 isLocked ? el("span", { class: "muted tree-required", text: `required by ${list}`, title: `Required by ${list}` }) : null
               )
             );
@@ -146,7 +203,7 @@
       });
     };
     for (const source of ctx.tree) {
-      const flat = ctx.showSources && source.kits.length === 1;
+      const flat = ctx.showSources && source.kits.length === 1 && !ctx.multiKit.has(source.source);
       if (ctx.showSources) {
         const only = flat ? source.kits[0] : null;
         const name = only ? only.name : source.source;
@@ -167,5 +224,5 @@
     if (again) again.focus();
   }
 
-  zak.installTreeView = { linkRow, summary, tree, restoreFocus };
+  zak.installTreeView = { hostSelector, linkRow, summary, tree, restoreFocus };
 })();

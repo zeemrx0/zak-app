@@ -12,6 +12,7 @@ window.zak = {
     laptop: "M3 4.5A1.5 1.5 0 0 1 4.5 3h7A1.5 1.5 0 0 1 13 4.5V10H3zM1.5 12.5h13",
     folder: "M2 4.5A1.5 1.5 0 0 1 3.5 3h2.6l1.4 1.5h5A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5z",
     plus: "M8 3.5v9M3.5 8h9",
+    minus: "M3.5 8h9",
     sliders: "M3 5h10M7 3.5v3M3 11h10M10 9.5v3",
     cube: "M8 2l5 2.5v7L8 14l-5-2.5v-7zM3 4.5l5 2.5 5-2.5M8 7v7",
     doc: "M4 2h5l3 3v9H4zM9 2v3h3M6.5 8.5h3M6.5 11h3",
@@ -22,6 +23,14 @@ window.zak = {
     up: "M8 13V3M4 7l4-4 4 4",
     down: "M8 3v10M4 9l4 4 4-4",
     grip: "M6 3.5v.01M10 3.5v.01M6 8v.01M10 8v.01M6 12.5v.01M10 12.5v.01",
+    duplicate: "M5 5h8v9H5zM3 11H2V2h8v1",
+    gear: "M8 2l1 .3.5 1.2 1.2.5 1.2-.5 1.2 1.2-.5 1.2.5 1.2 1.2.5v1.4l-1.2.5-.5 1.2.5 1.2-1.2 1.2-1.2-.5-1.2.5L9 14H7l-.5-1.2-1.2-.5-1.2.5-1.2-1.2.5-1.2-.5-1.2L2 9V7l1.2-.5.5-1.2-.5-1.2 1.2-1.2 1.2.5 1.2-.5L7 2zM8 5.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z",
+    revert: "M3 5V2M3 5h3M3 5a5 5 0 1 1-.3 5",
+    refresh: "M13 7a5 5 0 1 0-.8 4M13 3v4H9",
+    chain: "M6.2 10l-1 1a2.8 2.8 0 0 1-4-4l2.5-2.5a2.8 2.8 0 0 1 4 0M9.8 6l1-1a2.8 2.8 0 0 1 4 4l-2.5 2.5a2.8 2.8 0 0 1-4 0M5.5 8h5",
+    terminal: "M2.5 4l4 4-4 4M8 12h5.5",
+    expand: "M4 5l4-3 4 3M4 11l4 3 4-3",
+    collapse: "M4 2l4 3 4-3M4 14l4-3 4 3",
     search: "M7 12a5 5 0 1 1 0-10 5 5 0 0 1 0 10zM10.8 10.8L14 14",
   };
 
@@ -65,7 +74,15 @@ window.zak = {
     const current = () => parseFloat(root.style.getPropertyValue(varName)) || def;
     const handle = el("div", { class: "resizer " + (grow > 0 ? "edge-right" : "edge-left"), role: "separator", "aria-orientation": "vertical", "aria-label": label, tabindex: "0", "aria-valuemin": min, "aria-valuemax": max });
     const apply = (w) => {
-      const v = clamp(w);
+      let v = clamp(w);
+      if (document.querySelector(".models-body")) {
+        if (varName === "--sidebar-w" || varName === "--inspector-w") {
+          const sidebar = varName === "--sidebar-w" ? v : (parseFloat(root.style.getPropertyValue("--sidebar-w")) || 220);
+          const inspector = varName === "--inspector-w" ? v : (parseFloat(root.style.getPropertyValue("--inspector-w")) || 300);
+          const widths = modelToolbar.paneWidths(window.innerWidth, sidebar, inspector, varName === "--sidebar-w" ? "sidebar" : "inspector");
+          v = varName === "--sidebar-w" ? widths.sidebar : widths.inspector;
+        }
+      }
       root.style.setProperty(varName, v + "px");
       handle.setAttribute("aria-valuenow", String(v));
       return v;
@@ -161,14 +178,30 @@ window.zak = {
     menu.remove();
     button.setAttribute("aria-expanded", "false");
     document.removeEventListener("pointerdown", onOutside, true);
-    if (focusButton) button.focus();
+    if (focusButton) (button._menuFocusReturn || button).focus();
+    button._menuFocusReturn = null;
   }
   function onOutside(e) {
     if (openMenu && !openMenu.menu.contains(e.target) && !openMenu.button.contains(e.target)) closeMenu(false);
   }
   zak.closeMenu = () => closeMenu(false);
+  window.addEventListener("resize", zak.closeMenu);
+  document.addEventListener("scroll", e => {
+    if (openMenu && !openMenu.menu.contains(e.target)) closeMenu(false);
+  }, true);
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape" && openMenu) { e.preventDefault(); closeMenu(true); }
+    if (!["ArrowLeft", "ArrowRight"].includes(e.key) || !e.target.matches('.seg [role="radio"]')) return;
+    const choices = [...e.target.parentElement.querySelectorAll('[role="radio"]:not(:disabled)')];
+    const index = choices.indexOf(e.target);
+    if (index < 0) return;
+    e.preventDefault();
+    const next = choices[(index + (e.key === "ArrowRight" ? 1 : -1) + choices.length) % choices.length];
+    next.click();
+    next.focus();
+  });
 
-  // The button's parent must be a `.menu-wrap`. getItems() runs on every open so labels stay current.
+  // Anchor in viewport coordinates so a scrolling table or inspector cannot clip the menu.
   zak.attachMenu = function (button, getItems) {
     button.setAttribute("aria-haspopup", "menu");
     button.setAttribute("aria-expanded", "false");
@@ -201,14 +234,26 @@ window.zak = {
       menu.addEventListener("keydown", (e) => {
         const items = [...menu.querySelectorAll(".menu-item:not(:disabled)")];
         const i = items.indexOf(document.activeElement);
-        if (e.key === "ArrowDown") items[(i + 1) % items.length].focus();
-        else if (e.key === "ArrowUp") items[(i - 1 + items.length) % items.length].focus();
-        else if (e.key === "Escape") closeMenu(true);
-        else if (e.key === "Tab") closeMenu(false);
+        if (items.length && e.key === "ArrowDown") items[(i + 1) % items.length].focus();
+        else if (items.length && e.key === "ArrowUp") items[(i - 1 + items.length) % items.length].focus();
+        else if (e.key === "Escape") { e.stopPropagation(); closeMenu(true); }
+        else if (e.key === "Tab") { closeMenu(true); return; }
         else return;
         e.preventDefault();
       });
-      button.parentElement.append(menu);
+      (button.closest("dialog") || document.body).append(menu);
+      menu.classList.add("floating-menu");
+      const anchor = (button._menuFocusReturn || button).getBoundingClientRect();
+      const rect = menu.getBoundingClientRect();
+      const below = anchor.bottom + 4;
+      const above = anchor.top - rect.height - 4;
+      const point = button._menuPoint || {
+        x: anchor.right - rect.width,
+        y: below + rect.height <= window.innerHeight || above < 0 ? below : above,
+      };
+      const position = modelToolbar.clampMenu(point.x, point.y, rect.width, rect.height, window.innerWidth, window.innerHeight);
+      Object.assign(menu.style, { left: position.x + "px", top: position.y + "px" });
+      button._menuPoint = null;
       button.setAttribute("aria-expanded", "true");
       openMenu = { menu, button };
       document.addEventListener("pointerdown", onOutside, true);

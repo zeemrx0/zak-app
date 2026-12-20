@@ -19,7 +19,7 @@ pub fn home_dir() -> Option<PathBuf> {
 
 /// Variables that decide where kit and delegation files live. A Finder or Dock launch does not export them, so
 /// they are read from the login shell once, the same way as `PATH`.
-pub const LOGIN_ENV_KEYS: &[&str] = &["CLAUDE_CONFIG_DIR", "CODEX_HOME", "Z_AGENTS_CONFIG", "Z_TEMPLATES_DIR"];
+pub const LOGIN_ENV_KEYS: &[&str] = &["CLAUDE_CONFIG_DIR", "CODEX_HOME", "Z_AGENTS_CONFIG", "Z_AGENTS_PROFILE", "Z_TEMPLATES_DIR"];
 const MARKER: &str = "ZAK_LOGIN_ENV";
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -113,8 +113,34 @@ fn login_env() -> &'static LoginEnv {
     ENV.get_or_init(read_login_env)
 }
 
-/// The app's own value when set and non-empty, else the login shell's.
+/// The desktop-only Codex home selection, cached for the lifetime of the app.
+fn codex_kit_home() -> Option<&'static Path> {
+    static DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
+    DIR.get_or_init(|| {
+        if !cfg!(target_os = "macos") {
+            return None;
+        }
+        let out = Command::new("/usr/bin/defaults")
+            .args(["read", "dev.supercent.zak-desktop", "CodexKitHome"])
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        let path = PathBuf::from(std::str::from_utf8(&out.stdout).ok()?.trim_end_matches('\n'));
+        path.is_absolute().then_some(path)
+    }).as_deref()
+}
+
+/// The desktop Codex preference, app environment, then login shell environment.
 pub fn env_value(key: &str) -> Option<OsString> {
+    if key == "CODEX_HOME" {
+        if let Some(path) = codex_kit_home() {
+            return Some(path.as_os_str().to_owned());
+        }
+    }
     env::var_os(key)
         .filter(|v| !v.is_empty())
         .or_else(|| login_env().vars.iter().find(|(k, _)| k == key).map(|(_, v)| OsString::from(v)))

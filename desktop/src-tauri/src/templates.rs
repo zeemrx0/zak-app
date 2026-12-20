@@ -1,8 +1,5 @@
-//! Runner for the kit's `templates.cjs`, the helper that lists, reads, saves and resets the `z-unity-setup`
-//! template overrides.
-//!
-//! The app never touches the override files itself. Each request spawns `node templates.cjs <cmd>`, writes one
-//! JSON object to its stdin and reads one JSON object from its stdout, so the kit stays the only validator.
+//! The installed Unity helper owns defaults and validation when available.
+//! The bundled helper supports the four Git templates in the same override directory.
 
 use crate::settings::{into_reply, parse_output, ApiReply};
 use crate::tools;
@@ -10,6 +7,7 @@ use serde_json::{json, Value};
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::Stdio;
+use tauri::{path::BaseDirectory, AppHandle, Manager};
 
 pub struct Runner {
     node: PathBuf,
@@ -18,10 +16,14 @@ pub struct Runner {
 }
 
 impl Runner {
-    /// Finds `node` and the installed `templates.cjs`.
-    pub fn discover() -> Result<Runner, String> {
+    /// Resolve afresh so installing or removing the skill takes effect on the next request.
+    pub fn discover(app: &AppHandle) -> Result<Runner, String> {
         let node = tools::find_node().ok_or("node not found in your login-shell PATH")?;
-        let script = tools::find_templates().ok_or("templates.cjs not found; install the unity kit")?;
+        let script = match tools::find_templates() {
+            Some(installed) => installed,
+            None => app.path().resolve("git-templates/templates.cjs", BaseDirectory::Resource)
+                .map_err(|e| format!("cannot locate bundled Git templates: {e}"))?,
+        };
         Ok(Runner::new(node, script, Vec::new()))
     }
 
@@ -66,7 +68,7 @@ impl Runner {
         into_reply("templates save", body)
     }
 
-    /// Deletes the override. 200 or 409.
+    /// Deletes the override. 200, 409 or 422.
     pub fn reset(&self, name: &str, base_hash: Option<&str>) -> Result<ApiReply, String> {
         let body = self.call("reset", Some(&json!({ "name": name, "baseHash": base_hash })))?;
         into_reply("templates reset", body)

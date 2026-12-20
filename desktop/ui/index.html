@@ -11,11 +11,15 @@
   <div class="app">
     <aside class="sidebar" aria-label="Sidebar">
       <div class="sidebar-head" data-tauri-drag-region></div>
+      <div class="brand" data-tauri-drag-region>
+        <img src="app-icon.png" alt="" width="34" height="34" draggable="false">
+        <span>zAgentKit</span>
+      </div>
       <nav class="nav" id="nav" aria-label="Sections"></nav>
       <div class="status-wrap">
         <button class="status" id="tool-status" type="button" aria-expanded="false" aria-controls="tool-pop">
           <span class="dot off" id="tool-dot"></span>
-          <span class="status-text" id="tool-text">Checking tools…</span>
+          <span class="tool-details"><strong id="tool-label">Local tools</strong><span class="status-text" id="tool-text">Checking tools…</span></span>
         </button>
         <div class="popover up" id="tool-pop" role="dialog" aria-label="Tool details" hidden></div>
       </div>
@@ -28,6 +32,10 @@
   <script src="install-tree.js"></script>
   <script src="install-tree-view.js"></script>
   <script src="installs.js"></script>
+  <script src="models-draft.js"></script>
+  <script src="models-toolbar.js"></script>
+  <script src="models-review.js"></script>
+  <script src="models-picker.js"></script>
   <script src="models.js"></script>
   <script src="templates.js"></script>
   <script src="sources.js"></script>

@@ -1,7 +1,7 @@
 "use strict";
 
-// Templates page: edit the six z-unity-setup templates through the kit's templates.cjs. A template list on the
-// left, a text editor on the right. Edits stay local until Save, which opens the plan sheet with a line diff.
+// Git templates are always available. The installed Unity helper adds its JSON templates.
+// Edits stay local until the user confirms the line diff.
 (function () {
   const { el, invoke, errText } = zak;
 
@@ -103,15 +103,11 @@
   }
 
   // ---- loading ----
-  function setupHint() {
-    return "Install Node.js and make sure it is on your login-shell PATH. Install the unity kit for Claude Code or Codex with “zak kit install --global --kit unity”, then try again.";
-  }
-
   async function loadList() {
     const r = await invoke("templates_list");
     T.dir = String(r.dir || "");
     T.list = Array.isArray(r.templates) ? r.templates : [];
-    if (!T.list.length) throw new Error("The kit reported no templates.");
+    if (!T.list.length) throw new Error("The template helper returned an empty list.");
   }
 
   async function loadDetail(name) {
@@ -191,7 +187,9 @@
   }
 
   function failure(c, r, fallback) {
-    c.setStatus((r.body && (r.body.error || JSON.stringify(r.body))) || `${fallback} (status ${r.status}).`, "error");
+    const errors = r.body?.errors;
+    const message = Array.isArray(errors) ? errors.join("\n") : r.body?.error;
+    c.setStatus(message || `${fallback} (status ${r.status}).`, "error");
     return { stay: true };
   }
 
@@ -217,10 +215,6 @@
             return undefined;
           }
           if (r.status === 409) return conflict(c, "The template");
-          if (r.status === 422) {
-            c.setStatus(((r.body && r.body.errors) || ["The template is not valid."]).map(String).join("\n"), "error");
-            return { stay: true };
-          }
           return failure(c, r, "Save failed");
         } finally {
           T.saving = false;
@@ -231,14 +225,14 @@
   }
 
   function openReset() {
-    if (T.saving || !overridden()) return;
+    if (T.saving || !overridden() || dirty()) return;
     const name = T.name;
     const d = T.detail;
     zak.sheet({
       title: `Reset ${currentLabel()} to default?`,
       subtitle: pathOf(),
       subtitleMono: true,
-      content: el("div", {}, el("p", { class: "help", text: "This deletes your override. The kit uses its bundled template again." }), diffNode(d.content, String(d.default == null ? "" : d.default))),
+      content: el("div", {}, el("p", { class: "help", text: "This deletes your override and restores the default template." }), diffNode(d.content, String(d.default == null ? "" : d.default))),
       confirm: { label: "Reset to Default", danger: true },
       onConfirm: async (c) => {
         T.saving = true;
@@ -271,12 +265,17 @@
     if (!live()) return;
     const ready = T.status === "ready";
     ui.reset.hidden = !(ready && overridden());
-    ui.reset.disabled = T.saving;
+    ui.reset.disabled = T.saving || dirty();
+    ui.reset.title = dirty() ? "Revert or save your draft before resetting the saved override" : "Remove the saved override";
+    ui.revert.hidden = !dirty();
+    ui.save.classList.toggle("primary", dirty());
+    if (ready) ui.footer.textContent = [zak.plural(splitLines(T.draft).length, "line"), dirty() ? "Unsaved changes" : overridden() ? "Saved override" : "Bundled default"].join(" · ");
     ui.revert.disabled = !ready || !dirty() || T.saving;
     ui.save.disabled = !ready || !dirty() || T.saving;
   }
 
   function paintList() {
+    ui.subtitle.textContent = T.list.some(t => t.format === "json") ? "Git and Unity defaults" : "Git defaults";
     ui.list.replaceChildren();
     for (const t of T.list) {
       const selected = t.name === T.name;
@@ -297,10 +296,12 @@
 
   function paintEditor() {
     const d = T.detail;
-    ui.path.textContent = d ? d.path || "" : "";
-    ui.format.textContent = d ? `${d.format === "json" ? "JSON" : "Text"} · ${d.overridden ? "using your override" : "using the bundled default"}` : "";
+    ui.heading.textContent = currentLabel();
+    ui.path.textContent = ui.path.title = d ? d.path || "" : "";
+    ui.format.textContent = d ? (d.format === "json" ? "JSON" : "Text") : "";
     ui.banner.replaceChildren();
     if (T.banner) ui.banner.append(zak.banner(T.banner.kind, T.banner.message));
+    if (d?.warning) ui.banner.append(zak.banner("error", d.warning));
     if (ui.editor.value !== T.draft) ui.editor.value = T.draft;
     ui.editor.setAttribute("aria-label", `${currentLabel()} template`);
   }
@@ -315,10 +316,9 @@
       ui.state.replaceChildren(el("p", { class: "loading", text: "Loading templates…" }));
     } else if (T.status === "error") {
       ui.state.replaceChildren(
-        el("h2", { text: "Templates is unavailable" }),
-        el("p", { text: setupHint() }),
+        el("h2", { text: "Couldn’t load templates" }),
         el("p", { class: "muted mono block", text: T.error || "" }),
-        el("button", { class: "btn", type: "button", text: "Try Again", on: { click: () => load(false) } })
+        el("button", { class: "btn primary", type: "button", text: "Try Again", on: { click: () => load(false) } })
       );
     }
     if (ready) {
@@ -332,7 +332,7 @@
     container.replaceChildren();
     const revertBtn = el("button", { class: "btn", type: "button", text: "Revert", on: { click: revert } });
     const resetBtn = el("button", { class: "btn", type: "button", text: "Reset to Default…", hidden: true, on: { click: openReset } });
-    const saveBtn = el("button", { class: "btn primary", type: "button", text: "Save…", on: { click: openSave } });
+    const saveBtn = el("button", { class: "btn", "data-review": true, type: "button", text: "Review Changes…", title: "Review template changes before saving (⌘S)", on: { click: openSave } });
     const list = el("nav", { class: "tpl-list", "aria-label": "Templates" });
     const listWrap = el("div", { class: "tpl-list-wrap" }, list);
     const path = el("span", { class: "mono tpl-path" });
@@ -346,19 +346,24 @@
       paintToolbar();
       paintList();
     });
-    const main = el("div", { class: "tpl-main" }, el("div", { class: "tpl-meta" }, path, format), banner, editor);
+    const heading = el("h2");
+    const subtitle = el("p", { class: "sub" });
+    const footer = el("p", { class: "tpl-footer num" });
+    const main = el("div", { class: "tpl-main" },
+      el("div", { class: "tpl-meta" }, el("div", { class: "tpl-heading" }, heading, format), path), banner, editor, footer);
     const state = el("div", { class: "empty" });
     container.append(
       el(
         "div",
         { class: "toolbar", "data-tauri-drag-region": true },
-        el("div", { class: "titles", "data-tauri-drag-region": true }, el("h1", { text: "Templates" })),
+        el("div", { class: "titles", "data-tauri-drag-region": true }, el("h1", { text: "Templates" }), subtitle),
         el("div", { class: "actions" }, resetBtn, revertBtn, saveBtn)
       ),
       el("div", { class: "tpl-body" }, state, listWrap, main)
     );
-    ui = { root: container, list, listWrap, path, format, banner, editor, main, state, reset: resetBtn, revert: revertBtn, save: saveBtn };
-    if (T.status === "idle" || T.status === "error") load(false);
+    ui = { root: container, subtitle, list, listWrap, heading, footer, path, format, banner, editor, main, state, reset: resetBtn, revert: revertBtn, save: saveBtn };
+    // A kit may have been installed or removed on another page.
+    if (T.status !== "loading" && !dirty() && !T.saving) load(false);
     else paintPage();
   }
 

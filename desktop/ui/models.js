@@ -2,7 +2,7 @@
 
 // Agent Models page: a table of every known agent with an inspector for the selected one.
 // Validation and saving stay in z-delegate; this page edits rows and shows its verdicts.
-(function () {
+if (typeof zak !== "undefined") (function () {
   const { el, icon, invoke, errText, plural } = zak;
 
   const CUSTOM = "__custom__";
@@ -20,17 +20,22 @@
     rows: {},
     orig: {},
     sel: null,
-    filter: "all",
+    filter: "all", groupFilter: "", collapsed: {},
     sort: { key: "agent", dir: 1 },
     q: "",
     chains: {},
     chainError: null,
     previewSeq: 0,
     banner: null, // { kind, message, reload }
-    saving: false,
+    saving: false, reviewing: false,
+    invalidEdit: null, ops: [], revision: 0, previewRevision: -1, profile: null, candidate: null, changes: null,
   };
   let ui = null; // refs for the mounted page
   let previewTimer = null;
+  let stateRequest = 0;
+  let profileChangedOnDisk = false;
+  let copiedChain = null;
+  const basePreviews = new Map();
 
   const DEFAULT_EFFORT = "medium";
   const emptyRow = () => ({ model: [], inherit: "", active: "" });
@@ -67,12 +72,6 @@
 
   const changedNames = () => M.names.filter((n) => !same(M.rows[n], M.orig[n]));
 
-  function buildEdits() {
-    const edits = {};
-    for (const n of changedNames()) edits[n] = isEmpty(M.rows[n]) ? null : resolved(M.rows, n);
-    return edits;
-  }
-
   // The nearest row on the inherit chain that has its own model chain.
   function effective(name) {
     const seen = new Set();
@@ -87,7 +86,7 @@
 
   function sourceText(name) {
     const labels = [...new Set((M.sources[name] || ["config"]).map((s) => SOURCE_LABELS[s] || s))];
-    return labels.join(", ");
+    return labels.length > 1 ? labels.filter(label => label !== "Config only").join(", ") : labels.join(", ");
   }
 
   // ---- loading ----
@@ -104,44 +103,93 @@
     }
   }
 
-  // silent: a background refresh keeps the page on screen and ignores a failed read.
+  const hasDraft = () => modelDraft.dirty(M) || !!M.invalidEdit;
+
+  // A silent refresh keeps the page visible. A menu bar change needs a fresh hash before previewing.
   async function load(keepSelection, silent) {
+    const request = ++stateRequest;
     if (!silent) {
       M.status = "loading";
       M.error = null;
       paintPage();
     }
+    const revision = M.revision;
     try {
       const s = await invoke("models_state");
+      if (request !== stateRequest) return;
+      if (silent && hasDraft()) {
+        if (profileChangedOnDisk) showProfileChange();
+        return;
+      }
+      // Switching the viewed profile also increments revision. Reconcile the latest view below.
+      if (silent && revision !== M.revision && !profileChangedOnDisk) return;
       if (!s || !Array.isArray(s.agents)) throw new Error((s && s.error) || "The model state was empty.");
+      if (s.apiVersion !== 2) throw new Error("Update the zAgentKit kit to use Agent Models. This helper does not support API v2.");
+      if (s.error) throw new Error(s.error);
       M.data = s;
-      const aliases = (s.config && s.config.models && s.config.models.aliases) || {};
+      profileChangedOnDisk = false;
+      M.ops = [];
+      M.invalidEdit = null;
+      M.chains = {};
+      M.previewOk = false;
+      M.revision++;
+      M.candidate = s.config;
+      const view = modelDraft.refreshView(M.profile, s);
+      M.profile = view.profile;
+      if (view.missing) M.sel = null;
       M.sources = {};
       for (const a of s.agents) M.sources[a.name] = a.sources;
-      const names = new Set(s.agents.map((a) => a.name));
-      for (const n of Object.keys(aliases)) names.add(n);
-      M.names = [...names].sort((x, y) => x.localeCompare(y));
-      M.rows = {};
-      M.orig = {};
-      M.legacy = {};
-      for (const n of M.names) {
-        const a = aliases[n];
-        M.legacy[n] = a && typeof a === "object" && !Array.isArray(a) && typeof a.thinking === "string" ? a.thinking : "";
-        M.orig[n] = normAlias(aliases[n]);
-        M.rows[n] = clone(M.orig[n]);
-      }
+      M.banner = view.missing ? { kind: "error", message: `${view.missing} no longer exists. Showing ${view.profile}.` } : null;
+      setRows(s.config);
       if (!keepSelection || !M.names.includes(M.sel)) M.sel = null;
-      M.banner = s.error ? { kind: "error", message: String(s.error) } : null;
       M.status = "ready";
       paintPage();
       runPreview();
     } catch (e) {
-      if (silent) return;
+      if (request !== stateRequest) return;
+      if (silent) {
+        if (!profileChangedOnDisk) return;
+        if (hasDraft()) return showProfileChange();
+        M.banner = { kind: "error", message: "Could not refresh the saved profile. " + errText(e), reload: true };
+        paintBanner();
+        return;
+      }
       M.status = "error";
       M.error = errText(e);
       M.missing = await missingTools();
       paintPage();
     }
+  }
+
+  function setRows(config) {
+    M.groupFilter = modelDraft.validGroupFilter(M.groupFilter, config?.groups);
+    const aliases = (config && config.profiles && config.profiles[M.profile] && config.profiles[M.profile].aliases) || {};
+    const base = (M.data.config && M.data.config.profiles && M.data.config.profiles[M.profile] && M.data.config.profiles[M.profile].aliases) || {};
+    M.names = [...new Set([...M.data.agents.map((a) => a.name), ...Object.keys(aliases), ...Object.keys(base)])].sort((a, b) => a.localeCompare(b));
+    M.rows = {}; M.orig = {}; M.legacy = {};
+    for (const n of M.names) {
+      const a = aliases[n];
+      M.legacy[n] = a && typeof a === "object" && !Array.isArray(a) && typeof a.thinking === "string" ? a.thinking : "";
+      M.rows[n] = normAlias(a);
+      M.orig[n] = normAlias(base[n]);
+    }
+  }
+  async function stage(op) {
+    const revision = M.revision, profile = M.profile, hash = M.data.hash;
+    const origin = ui;
+    if (M.invalidEdit) { M.banner = { kind: "error", message: "Discard or correct the invalid edit first." }; paintBanner(); return false; }
+    try {
+      const candidateProfile = modelDraft.candidateProfile(profile, M.candidate, op);
+      const r = await invoke("models_preview", { request: { apiVersion: 2, baseHash: hash, profile: candidateProfile, ops: [...M.ops, op] } });
+      if (!modelDraft.current({ revision: M.revision, profile: M.profile, hash: M.data.hash }, { revision, profile, hash })) return false;
+      if (r.status === 409) { if (origin === ui) showSaveConflict(); return false; }
+      if (r.status !== 200) { M.banner = { kind: "error", message: (r.body.errors || [r.body.error || "Preview failed."]).join("\n") }; paintBanner(); return false; }
+      Object.assign(M, modelDraft.append(M, op));
+      M.profile = candidateProfile; M.previewOk = true;
+      M.previewRevision = M.revision; M.candidate = r.body.config; M.changes = r.body.changes; M.chains = r.body.chains || {};
+      M.banner = null;
+      setRows(M.candidate); paintPage(); return true;
+    } catch (e) { M.banner = { kind: "error", message: errText(e) }; paintBanner(); return false; }
   }
 
   function schedulePreview() {
@@ -156,7 +204,13 @@
     clearTimeout(previewTimer);
     previewTimer = setTimeout(() => {
       if (!ui || !ui.root.isConnected || M.status !== "ready") return;
-      if (changedNames().length) runPreview();
+      if (profileChangedOnDisk) {
+        if (hasDraft()) showProfileChange();
+        else load(true, true);
+        return;
+      }
+      if (M.invalidEdit) return;
+      if (modelDraft.dirty(M)) runPreview();
       else load(true, true);
     }, 300);
   }
@@ -164,22 +218,57 @@
   window.addEventListener("focus", refreshOnReturn);
   document.addEventListener("visibilitychange", refreshOnReturn);
 
-  async function runPreview() {
-    if (M.status !== "ready") return;
-    const seq = ++M.previewSeq;
-    const rows = {};
-    for (const n of M.names) rows[n] = resolved(M.rows, n);
-    try {
-      const r = await invoke("models_preview", { rows });
-      if (seq !== M.previewSeq) return;
-      M.chains = (r && r.chains) || {};
-      M.chainError = null;
-    } catch (e) {
-      if (seq !== M.previewSeq) return;
-      M.chains = {};
-      M.chainError = errText(e);
+  function showProfileChange() {
+    M.banner = { kind: "error", message: "The saved profile changed from the menu bar. Your draft is still open. Revert to reload the saved configuration." };
+    paintBanner();
+  }
+
+  window.__TAURI__?.event?.listen("agent-profile-changed", () => {
+    profileChangedOnDisk = true;
+    if (M.status === "loading") {
+      load(true);
+      return;
     }
-    if (ui && ui.root.isConnected) M.names.forEach(paintRow);
+    if (M.status !== "ready") return;
+    clearTimeout(previewTimer);
+    if (!hasDraft()) {
+      M.previewSeq++;
+      load(true, true);
+      return;
+    }
+    showProfileChange();
+  }).catch(error => console.error("Unable to listen for profile changes", error));
+
+  async function runPreview() {
+    if (M.status !== "ready" || (profileChangedOnDisk && !hasDraft())) return;
+    const origin = ui;
+    M.previewOk = false; paintToolbar();
+    const seq = ++M.previewSeq, revision = M.revision, profile = M.profile, baseHash = M.data.hash;
+    try {
+      const r = await invoke("models_preview", { request: { apiVersion: 2, baseHash, profile, ops: M.ops } });
+      if (seq !== M.previewSeq || !modelDraft.current({ revision: M.revision, profile: M.profile, hash: M.data.hash }, { revision, profile, hash: baseHash })) return;
+      if (r.status !== 200) {
+        if (r.status === 422 && M.ops.at(-1)?.op === "editAliases") {
+          Object.assign(M, modelDraft.rejectRow(M, (r.body.errors || [r.body.error || "Invalid edit."]).join("\n")));
+          M.previewRevision = -1; paintInspector(); paintToolbar();
+          runPreview();
+        }
+        if (modelDraft.previewFailure(M, r.status).conflict) { if (origin === ui) showSaveConflict(); return; }
+        M.banner = { kind: "error", message: (r.body.errors || [r.body.error || "Preview failed."]).join("\n") };
+        paintBanner(); return;
+      }
+      M.previewOk = true; M.previewRevision = revision; M.candidate = r.body.config; M.changes = r.body.changes; M.chains = r.body.chains || {}; M.chainError = null;
+      setRows(M.candidate);
+      if (ui && ui.root.isConnected) { M.names.forEach(paintRow); paintToolbar(); }
+    } catch (e) {
+      if (seq !== M.previewSeq || !modelDraft.current({ revision: M.revision, profile: M.profile, hash: M.data.hash }, { revision, profile, hash: baseHash })) return;
+      M.chainError = errText(e);
+      if (ui && ui.root.isConnected) {
+        M.names.forEach(paintRow);
+        M.banner = { kind: "error", message: "Preview failed. " + M.chainError, retry: true };
+        paintBanner();
+      }
+    }
   }
 
   // ---- table ----
@@ -188,7 +277,7 @@
     const r = M.rows[name];
     const eff = r.model.length ? null : effective(name);
     const list = r.model.length ? r.model : eff && eff.model;
-    if (!list || !list.length) return el("span", { class: "muted", text: "—" });
+    if (!list || !list.length) return el("span", { class: "muted small", text: "Not set" });
     const owner = eff ? eff.modelFrom : name;
     const preview = M.chains[name];
     const verdicts = new Map(((preview && preview.chain) || []).map((x) => [x.model, x]));
@@ -201,7 +290,10 @@
       const v = verdicts.get(e.id);
       const bad = !!v && !v.ok;
       const text = `${e.id} · ${effort(M.rows, owner, e)}`;
-      const line = el("div", { class: bad ? "bad" : "", title: bad ? `${text}\n${(v.reasons || []).join("\n")}` : text }, `${i + 1}. ${text}`);
+      const line = el("div", { class: "chain-line" + (bad ? " bad" : ""), title: bad ? `${text}\n${(v.reasons || []).join("\n")}` : text },
+        list.length > 1 ? el("span", { class: "chain-index", text: String(i + 1) }) : null,
+        el("span", { class: "chain-model", text: e.id }),
+        el("span", { class: "model-effort", text: effort(M.rows, owner, e) }));
       if (e.id === r.active) line.append(el("span", { class: "active-badge", text: "active", title: "Active model: the router starts here" }));
       wrap.append(line);
     });
@@ -223,13 +315,7 @@
   }
 
   function visibleNames() {
-    const q = M.q.trim().toLowerCase();
-    return M.names.filter((n) => {
-      if (q && !n.toLowerCase().includes(q)) return false;
-      if (M.filter === "configured") return !isEmpty(M.rows[n]);
-      if (M.filter === "unconfigured") return isEmpty(M.rows[n]);
-      return true;
-    }).sort((a, b) => {
+    return [...M.names].sort((a, b) => {
       const group = Number((M.sources[a] || []).includes("builtin")) - Number((M.sources[b] || []).includes("builtin"));
       if (group) return group;
       if (M.sort.key === "agent") return M.sort.dir * a.localeCompare(b);
@@ -241,37 +327,80 @@
     });
   }
 
+  function contextTrigger(target, button) {
+    target.addEventListener("contextmenu", e => { e.preventDefault(); button._menuFocusReturn = target; button._menuPoint = e.clientX || e.clientY ? { x: e.clientX, y: e.clientY } : null; button.click(); });
+    target.addEventListener("keydown", e => { if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) { e.preventDefault(); e.stopPropagation(); button._menuFocusReturn = target; button.click(); } });
+  }
+  function agentActions(name) {
+    const current = Object.entries(M.candidate.groups.membership).find(([n]) => n.toLowerCase() === name.toLowerCase())?.[1];
+    return [ ...M.candidate.groups.items.map(g => ({ label: `Move to ${g.name}`, checked: g.id === current, onSelect: () => stage({ op: "moveAgent", agent: name, groupId: g.id }) })),
+      { separator: true },
+      { label: "Copy Chain", onSelect: () => { copiedChain = M.rows[name].model.map(m => ({ ...m })); paintInspector(); } },
+      { label: "Paste Chain", disabled: modelToolbar.menuRules(null, null, 0, copiedChain, 0).pasteDisabled, onSelect: () => edit(name, row => { row.model = copiedChain.map(m => ({ ...m })); }, "pick") },
+      { label: "Clear Settings", disabled: isEmpty(M.rows[name]), onSelect: () => edit(name, row => Object.assign(row, emptyRow()), "pick") },
+    ];
+  }
+
   function selectRow(name, focus) {
     M.sel = name;
-    for (const [n, r] of Object.entries(ui.rowRefs)) r.tr.setAttribute("aria-selected", String(n === name));
-    if (focus && ui.rowRefs[name]) ui.rowRefs[name].tr.focus();
+    ui.inspector.classList.remove("outside-filter");
+    for (const [n, r] of Object.entries(ui.rowRefs)) {
+      r.tr.setAttribute("aria-selected", String(n === name));
+      r.tr.tabIndex = n === name ? 0 : -1;
+    }
+    if (focus && ui.rowRefs[name]) {
+      ui.rowRefs[name].tr.focus();
+      ui.rowRefs[name].tr.scrollIntoView({ block: "nearest" });
+    }
     paintInspector();
+    ui.inspector.scrollTop = 0;
   }
 
   function paintBody() {
     ui.rowRefs = {};
     const names = visibleNames();
-    ui.tbody.replaceChildren();
-    const builtinCount = names.filter((n) => (M.sources[n] || []).includes("builtin")).length;
-    let builtinHeader = false;
-    for (const n of names) {
-      if (!builtinHeader && (M.sources[n] || []).includes("builtin")) {
-        ui.tbody.append(el("tr", { class: "models-group" }, el("th", { colspan: "3", scope: "rowgroup", text: `Built-in agents · ${builtinCount}` })));
-        builtinHeader = true;
-      }
+    ui.table.querySelectorAll("tbody").forEach(body => body.remove());
+    const searchTerms = Object.fromEntries(names.map(n => [n, [M.rows[n].inherit, ...(effective(n).model || []).map(m => m.id)]]));
+    const groups = modelDraft.groupRows(names, M.candidate.groups, Object.fromEntries(names.map(n => [n, !isEmpty(M.rows[n])])), M.q.trim(), M.filter, M.groupFilter, searchTerms);
+    const matches = groups.flatMap(group => group.visible);
+    const visible = groups.flatMap(group => M.collapsed[group.id] ? [] : group.visible);
+    if (!M.sel || !M.rows[M.sel]) M.sel = visible[0] || null;
+    ui.matches.textContent = matches.length === names.length ? plural(names.length, "agent") : `${matches.length} of ${names.length} agents`;
+    for (const group of groups) {
+      const tbody = el("tbody"); ui.table.append(tbody);
+      const members = Object.keys(M.candidate.groups.membership).filter(n => M.candidate.groups.membership[n] === group.id);
+      const disclosure = el("button", { type: "button", class: "models-sort models-group-disclosure", id: modelDraft.focusId(group.id), "aria-expanded": String(!M.collapsed[group.id]), on: { click: () => { M.collapsed = modelDraft.toggle(M.collapsed, group.id); paintBody(); document.getElementById(modelDraft.focusId(group.id))?.focus(); } } }, icon("chevron"), el("span", { text: `${group.name} · ${modelToolbar.groupCount(group.visible.length, members.length)}` }));
+      const action = el("button", { type: "button", class: "icon-btn models-group-action", title: "Group actions", "aria-label": `Actions for ${group.name}` }, icon("ellipsis"));
+      const groupWrap = el("span", { class: "menu-wrap" }, action);
+      zak.attachMenu(action, () => [
+        { label: `Set Chain for All ${members.length}…`, disabled: modelToolbar.menuRules(null, null, 0, null, members.length).groupChainDisabled, onSelect: () => groupChain(group, members) },
+        { label: "Rename Group…", onSelect: () => manageGroups("rename", group) },
+        { label: "Delete Group…", danger: true, disabled: M.candidate.groups.items.length < 2, onSelect: () => manageGroups("delete", group) },
+        { separator: true }, { label: "Collapse Others", onSelect: () => { for (const g of M.candidate.groups.items) M.collapsed[g.id] = g.id !== group.id; paintBody(); } },
+        { label: "New Group…", onSelect: () => manageGroups("add") }, { label: "Manage Groups…", onSelect: () => manageGroups("manage", group) },
+      ]);
+      contextTrigger(disclosure, action);
+      tbody.append(el("tr", { class: "models-group" }, el("th", { colspan: "3", scope: "rowgroup" }, el("div", { class: "models-group-row" }, disclosure, groupWrap))));
+      if (M.collapsed[group.id]) continue;
+      for (const n of group.visible) {
       const mark = el("span", { class: "mark", title: "Changed", hidden: true }, el("span", { class: "sr", text: "Changed" }));
       const model = el("td");
       const inherit = el("td");
       const tr = el(
         "tr",
-        { tabindex: "0", "aria-selected": String(n === M.sel), class: "row" },
-        el("th", { scope: "row", class: "agent" }, mark, el("span", { text: n })),
+        { tabindex: n === (visible.includes(M.sel) ? M.sel : visible[0]) ? "0" : "-1", "aria-selected": String(n === M.sel), class: "row" },
+        el("th", { scope: "row", class: "agent", title: n }, mark, el("span", { text: n })),
         inherit,
         model
       );
+      const rowMenu = el("button", { type: "button", class: "sr", tabindex: "-1", "aria-label": `Actions for ${n}` });
+      const rowWrap = el("span", { class: "menu-wrap" }, rowMenu);
+      tr.firstElementChild.append(rowWrap);
+      zak.attachMenu(rowMenu, () => agentActions(n));
+      contextTrigger(tr, rowMenu);
       tr.addEventListener("click", () => selectRow(n, false));
       tr.addEventListener("keydown", (e) => {
-        const list = visibleNames();
+        const list = Object.keys(ui.rowRefs);
         const i = list.indexOf(n);
         if (e.key === "ArrowDown" && i < list.length - 1) selectRow(list[i + 1], true);
         else if (e.key === "ArrowUp" && i > 0) selectRow(list[i - 1], true);
@@ -280,118 +409,28 @@
         e.preventDefault();
       });
       ui.rowRefs[n] = { tr, mark, model, inherit };
-      ui.tbody.append(tr);
+      tbody.append(tr);
       paintRow(n);
+      }
     }
-    ui.empty.hidden = names.length > 0;
-    ui.empty.textContent = M.names.length ? "No agents match." : "No agents found.";
+    ui.empty.hidden = matches.length > 0;
+    ui.empty.replaceChildren(el("p", { text: names.length ? "No agents match these filters." : "No agents found." }));
+    if (names.length) ui.empty.append(el("button", { class: "btn", type: "button", text: "Clear Filters", on: { click: () => {
+      ui.search.value = M.q = M.groupFilter = "";
+      M.filter = "all";
+      ui.segButtons.forEach((b, i) => b.setAttribute("aria-checked", String(i === 0)));
+      paintPage();
+      ui.search.focus();
+    } } }));
+    ui.inspector.classList.toggle("outside-filter", !!M.sel && !matches.includes(M.sel));
   }
 
-  // One viewport-positioned picker is shared by all model fields.
-  let closePicker = null;
-  let pickerSerial = 0;
-  function modelPicker(ids, selected, label, key, onPick, custom) {
-    const button = el("button", { type: "button", class: "field model-trigger" + (selected ? " mono" : ""), "aria-label": label, "aria-haspopup": "listbox", "aria-expanded": "false", "data-key": key, title: selected || null }, el("span", { text: selected || "Add model…" }), icon("chevron"));
-    button.addEventListener("click", () => {
-      if (closePicker) {
-        const wasOpen = button.getAttribute("aria-expanded") === "true";
-        closePicker();
-        if (wasOpen) return;
-      }
-      const serial = ++pickerSerial;
-      const listId = `model-list-${serial}`;
-      const search = el("input", { class: "field model-search", type: "search", placeholder: "Search models", "aria-label": "Search models", "aria-controls": listId, autocomplete: "off", spellcheck: "false" });
-      const list = el("div", { class: "model-list", role: "listbox", id: listId, "aria-label": label });
-      const popup = el("div", { class: "model-popup" }, search, list);
-      document.body.append(popup);
-      button.setAttribute("aria-expanded", "true");
-      let options = [];
-      let highlight = -1;
-      const sorted = [...new Set(ids)].sort((a, b) => a.split("/")[0].localeCompare(b.split("/")[0]) || a.localeCompare(b));
-      function updateHighlight(index, scroll) {
-        highlight = index;
-        options.forEach((o, i) => o.classList.toggle("highlight", i === index));
-        if (index >= 0) {
-          search.setAttribute("aria-activedescendant", options[index].id);
-          if (scroll) options[index].scrollIntoView({ block: "nearest" });
-        } else search.removeAttribute("aria-activedescendant");
-      }
-      function choose(value) {
-        closePicker();
-        onPick(value);
-      }
-      function draw() {
-        list.replaceChildren();
-        options = [];
-        const matches = sorted.filter((id) => id.toLowerCase().includes(search.value.toLowerCase()));
-        let provider = null;
-        for (const id of matches) {
-          const group = id.split("/")[0];
-          if (group !== provider) {
-            provider = group;
-            list.append(el("div", { class: "model-group", role: "presentation", text: group }));
-          }
-          const option = el("div", { class: "model-option", id: `model-option-${serial}-${options.length}`, role: "option", "aria-selected": String(id === selected), on: { click: () => choose(id) } }, el("span", { class: "model-tick", "aria-hidden": "true", text: id === selected ? "✓" : "" }), el("span", { text: id }));
-          options.push(option);
-          list.append(option);
-        }
-        if (!matches.length) list.append(el("div", { class: "model-empty", text: "No models match." }));
-        if (custom) {
-          const option = el("div", { class: "model-option model-custom", id: `model-option-${serial}-${options.length}`, role: "option", "aria-selected": "false", text: "Custom model…", on: { click: () => choose(CUSTOM) } });
-          options.push(option);
-          list.append(option);
-        }
-        const current = matches.indexOf(selected);
-        updateHighlight(current >= 0 ? current : (options.length ? 0 : -1), false);
-      }
-      const outside = (e) => { if (!popup.contains(e.target) && !button.contains(e.target)) closePicker(); };
-      const close = (focus) => {
-        if (closePicker !== close) return;
-        closePicker = null;
-        observer.disconnect();
-        document.removeEventListener("pointerdown", outside, true);
-        window.removeEventListener("resize", closeOnMove);
-        document.removeEventListener("scroll", closeOnMove, true);
-        popup.remove();
-        button.setAttribute("aria-expanded", "false");
-        if (focus) button.focus();
-      };
-      const closeOnMove = (e) => { if (!popup.contains(e.target)) close(); };
-      const observer = new MutationObserver(() => { if (!button.isConnected) close(); });
-      closePicker = close;
-      observer.observe(document.body, { childList: true, subtree: true });
-      document.addEventListener("pointerdown", outside, true);
-      window.addEventListener("resize", closeOnMove);
-      document.addEventListener("scroll", closeOnMove, true);
-      search.addEventListener("input", draw);
-      search.addEventListener("keydown", (e) => {
-        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-          e.preventDefault();
-          if (options.length) updateHighlight((highlight + (e.key === "ArrowDown" ? 1 : -1) + options.length) % options.length, true);
-        } else if (e.key === "Enter" && highlight >= 0) {
-          e.preventDefault();
-          options[highlight].click();
-        } else if (e.key === "Escape") {
-          e.preventDefault();
-          e.stopPropagation();
-          close(true);
-        } else if (e.key === "Tab") close(true);
-      });
-      draw();
-      const rect = button.getBoundingClientRect();
-      popup.style.width = Math.min(Math.max(rect.width, 240), window.innerWidth - 16) + "px";
-      popup.style.left = Math.max(8, Math.min(rect.left, window.innerWidth - popup.offsetWidth - 8)) + "px";
-      const height = popup.offsetHeight;
-      popup.style.top = (rect.bottom + height + 8 <= window.innerHeight ? rect.bottom + 4 : Math.max(4, rect.top - height - 4)) + "px";
-      search.focus();
-      if (selected && highlight >= 0) options[highlight].scrollIntoView({ block: "nearest" });
-    });
-    return button;
-  }
+  const picker = createModelPicker(zak, CUSTOM);
+  const modelPicker = picker.modelPicker;
 
   // ---- inspector ----
   function paintInspector(focusKey) {
-    if (closePicker) closePicker();
+    picker.close();
     const box = ui.inspector;
     box.replaceChildren();
     const name = M.sel;
@@ -400,9 +439,24 @@
       return;
     }
     const r = M.rows[name];
+    box.append(el("header", { class: "inspector-head" },
+      el("h2", { class: "inspector-title", text: name }),
+      el("p", { class: "small source-line", text: sourceText(name) }),
+      el("p", { class: "small filtered-note", text: "This agent is outside your filters." })));
+    if (M.invalidEdit && M.invalidEdit.name === name) box.append(el("p", { class: "bad", text: M.invalidEdit.error }), el("button", { class: "btn", type: "button", text: "Discard this edit", on: { click: () => {
+      M.invalidEdit = null;
+      if (profileChangedOnDisk && !hasDraft()) return load(true);
+      setRows(M.candidate);
+      paintPage();
+    } } }));
     const eff = effective(name);
-    box.append(el("h2", { class: "inspector-title", text: name }), el("h3", { text: "Source" }), el("p", { class: "small source-line", text: sourceText(name) }));
-
+    const groupSelect = el("select", { class: "field", id: "ins-group" }, ...M.candidate.groups.items.map(g => el("option", { value: g.id, text: g.name })));
+    groupSelect.value = Object.entries(M.candidate.groups.membership).find(([n]) => n.toLowerCase() === name.toLowerCase())?.[1] || "";
+    groupSelect.addEventListener("change", () => { stage({ op: "moveAgent", agent: name, groupId: groupSelect.value }); });
+    const chainActions = el("div", { class: "inline" }, ...agentActions(name)
+      .filter(a => ["Copy Chain", "Paste Chain"].includes(a.label))
+      .map(a => el("button", { class: "text-btn", type: "button", text: a.label.split(" ")[0], title: a.label,
+        "aria-label": a.label, disabled: a.disabled, on: { click: a.onSelect } })));
     // model chain
     const chain = el("ol", { class: "chain" });
     r.model.forEach((m, i) => {
@@ -421,7 +475,9 @@
         }, `id${i}`)
       );
       const grip = el("span", { class: "grip", role: "button", tabindex: "0", title: "Drag to reorder (Alt+Up or Alt+Down)", "aria-label": `Reorder ${m.id}. Alt+Up or Alt+Down moves it.`, "data-key": `grip${i}` }, icon("grip"));
-      const li = el("li", { class: "chain-item" }, grip, idSel, sel, iconBtn("x", "Remove", false, () => removeModel(name, i), `rm${i}`));
+      const li = el("li", { class: "chain-item" },
+        el("div", { class: "chain-controls" }, grip, el("span", { class: "chain-position", text: `Model ${i + 1}` }), sel,
+          iconBtn("x", `Remove ${m.id}`, false, () => removeModel(name, i), `rm${i}`)), idSel);
       grip.addEventListener("keydown", (e) => {
         if (!e.altKey || (e.key !== "ArrowUp" && e.key !== "ArrowDown")) return;
         e.preventDefault();
@@ -468,7 +524,7 @@
     });
     const customRow = el("div", { class: "inline", hidden: true }, free, el("button", { class: "btn", type: "button", text: "Add", on: { click: addFree } }));
     box.append(
-      el("h3", { text: "Model chain" }),
+      el("div", { class: "inspector-section" }, el("h3", { text: "Model chain" }), chainActions),
       r.model.length ? chain : el("p", { class: "muted small", text: eff.model ? `No model set. Inherits ${eff.model.map((e) => `${e.id} · ${effort(M.rows, eff.modelFrom, e)}`).join(", ")} from ${eff.modelFrom}.` : "No model set." }),
       pick,
       customRow,
@@ -484,15 +540,14 @@
     box.append(el("h3", {}, el("label", { for: "ins-active", text: "Active model" })), activeSel);
 
     // inherit
-    const inh = [...M.names.filter((n) => n !== name)];
-    if (r.inherit && !inh.includes(r.inherit)) inh.push(r.inherit);
-    const inhSel = el("select", { class: "field", id: "ins-inherit", "data-key": "inherit" }, el("option", { value: "", text: "None" }), ...inh.map((x) => el("option", { value: x, text: x })));
-    inhSel.value = r.inherit;
-    inhSel.addEventListener("change", () => edit(name, row => (row.inherit = inhSel.value), "inherit"));
+    const inhSel = picker.inheritPicker(M.names, M.candidate.groups, name, r.inherit,
+      value => edit(name, row => (row.inherit = value), "inherit"));
+    inhSel.id = "ins-inherit";
     box.append(el("h3", {}, el("label", { for: "ins-inherit", text: "Inherit" })), inhSel);
 
     box.append(
-      el("div", { class: "inspector-foot" }, el("button", { class: "btn", type: "button", text: "Clear alias", disabled: isEmpty(r), "data-key": "clear", on: { click: () => edit(name, row => Object.assign(row, emptyRow()), "pick") } }))
+      el("h3", {}, el("label", { for: "ins-group", text: "Group" })), groupSelect,
+      el("div", { class: "inspector-foot" }, el("button", { class: "btn", type: "button", text: "Clear Settings", disabled: isEmpty(r), "data-key": "clear", on: { click: () => edit(name, row => Object.assign(row, emptyRow()), "pick") } }))
     );
     if (focusKey) {
       const t = box.querySelector(`[data-key="${focusKey}"]`) || box.querySelector("[data-key]");
@@ -552,8 +607,12 @@
   }
 
   function edit(name, mutate, focusKey) {
+    if (M.saving) return;
     // A preview can rebuild the rows while the inspector is open.
-    mutate(M.rows[name]);
+    const row = M.rows[name];
+    mutate(row);
+    M.invalidEdit = null;
+    Object.assign(M, modelDraft.append(M, { op: "editAliases", profile: M.profile, edits: { [name]: isEmpty(row) ? null : resolved(M.rows, name) } }));
     paintBody();
     paintInspector(focusKey);
     paintToolbar();
@@ -575,13 +634,175 @@
     );
   const addModel = (name, id, key) => edit(name, row => row.model.push({ id, thinking: DEFAULT_EFFORT }), key);
 
+  function manageGroups(action, target) {
+    if (!action) return;
+    let selected = target?.id || M.candidate.groups.items[0]?.id;
+    let editing = action === "rename" ? selected : action === "add" ? "new" : null;
+    let confirming = action === "delete";
+    let error = "";
+    const content = el("div", { class: "manage-groups" });
+    const list = el("div", { class: "manage-groups-list", role: "listbox", "aria-label": "Groups", tabindex: "0" });
+    const message = el("p", { class: "manage-groups-error", role: "status" });
+    const strip = el("div", { class: "manage-groups-confirm" });
+    const add = el("button", { type: "button", title: "Add Group", "aria-label": "Add Group", on: { click: () => { editing = "new"; confirming = false; error = ""; draw(); } } }, icon("plus"));
+    const remove = el("button", { type: "button", title: "Delete Group", "aria-label": "Delete Group", on: { click: () => startDelete() } }, icon("minus"));
+    content.append(el("div", { class: "manage-groups-box" }, list, el("div", { class: "manage-groups-bar" }, add, remove)), message, strip, el("p", { class: "manage-groups-note", text: "Groups are shared across all profiles. Changes apply when you review and save." }));
+    const count = id => Object.values(M.candidate.groups.membership).filter(value => value === id).length;
+    async function commitName(input) {
+      const groups = M.candidate.groups.items;
+      const op = modelToolbar.groupNameOp(groups, editing === "new" ? null : editing, input.value);
+      if (!op) { error = "Enter a valid, unique group name."; message.textContent = error; input.focus(); return; }
+      if (!(await stage(op))) { error = M.banner?.message || "Draft changed."; message.textContent = error; return; }
+      selected = op.id; editing = null; error = ""; draw(); list.focus();
+    }
+    async function removeGroup(destination) {
+      const groups = M.candidate.groups.items;
+      const op = modelToolbar.groupDeleteOp(groups, selected, destination);
+      if (!op) return;
+      const next = modelToolbar.groupSelectionAfterDelete(groups, selected);
+      if (!(await stage(op))) { message.textContent = M.banner?.message || "Draft changed."; return; }
+      M.groupFilter = modelDraft.groupFilterAfterDelete(M.groupFilter, op.id);
+      selected = next; confirming = false; draw(); list.focus();
+    }
+    function startDelete() {
+      const groups = M.candidate.groups.items;
+      if (groups.length < 2 || editing) return;
+      if (!count(selected)) removeGroup(modelToolbar.groupDestination(groups, selected));
+      else { confirming = true; draw(); }
+    }
+    function draw() {
+      const groups = M.candidate.groups.items;
+      const rows = editing === "new" ? [...groups, { id: "new", name: "New Group" }] : groups;
+      list.replaceChildren(...rows.map(g => {
+        const active = editing === g.id;
+        const row = el("div", { class: "manage-groups-row", role: "option", "aria-selected": String((editing === "new" ? "new" : selected) === g.id), on: { click: () => { if (!editing) { selected = g.id; confirming = false; strip.hidden = true; list.querySelectorAll('[role="option"]').forEach(option => option.setAttribute("aria-selected", String(option === row))); list.focus(); } }, dblclick: () => { if (!editing) { selected = g.id; editing = g.id; confirming = false; draw(); } } } });
+        if (active) {
+          const input = el("input", { class: "manage-groups-input", "aria-label": "Group name", value: g.name });
+          input.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); e.stopPropagation(); commitName(input); } else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); editing = null; error = ""; draw(); list.focus(); } });
+          row.append(input); requestAnimationFrame(() => { input.focus(); input.select(); });
+        } else row.append(el("span", { class: "manage-groups-name", text: g.name }), el("span", { class: "manage-groups-count", text: String(count(g.id)) }));
+        return row;
+      }));
+      remove.disabled = groups.length < 2 || !!editing;
+      message.textContent = error;
+      strip.replaceChildren(); strip.hidden = !confirming;
+      if (confirming) {
+        const group = groups.find(g => g.id === selected);
+        if (!group) { confirming = false; strip.hidden = true; return; }
+        const destination = el("select", { "aria-label": "Destination group" }, ...groups.filter(g => g.id !== selected).map(g => el("option", { value: g.id, text: g.name })));
+        destination.value = modelToolbar.groupDestination(groups, selected);
+        strip.append(el("span", { text: `Delete “${group.name}” and move its ${count(group.id)} agents to` }), destination, el("button", { class: "btn", type: "button", text: "Cancel", on: { click: () => { confirming = false; draw(); list.focus(); } } }), el("button", { class: "btn danger", type: "button", text: "Delete", on: { click: () => removeGroup(destination.value) } }));
+      }
+    }
+    list.addEventListener("keydown", e => {
+      if (editing) return;
+      const groups = M.candidate.groups.items, index = groups.findIndex(g => g.id === selected);
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); selected = groups[Math.max(0, Math.min(groups.length - 1, index + (e.key === "ArrowDown" ? 1 : -1)))].id; confirming = false; draw(); list.focus(); list.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" }); }
+      else if (e.key === "Enter") { e.preventDefault(); editing = selected; confirming = false; draw(); }
+      else if (e.key === "Delete" || e.key === "Backspace") { e.preventDefault(); startDelete(); }
+    });
+    draw();
+    zak.sheet({ title: "Manage Groups", content, confirm: { label: "Done" } });
+    if (!editing) list.focus();
+  }
+
+  // An asynchronous preview belongs to the page and sheet state that requested it.
+  const canOpenSheet = origin => origin === ui && origin.root.isConnected && !document.querySelector("dialog[open]");
+
+  function showError(message) { M.banner = { kind: "error", message }; paintBanner(); }
+
+  async function previewBulk(op, content, label) {
+    const revision = M.revision, profile = M.profile, hash = M.data.hash;
+    const target = op.profile;
+    const origin = ui;
+    if (!canOpenSheet(origin)) return;
+    try {
+      const request = { apiVersion: 2, baseHash: hash, profile: target };
+      let original = M.chains;
+      if (target !== profile) {
+        const baseline = await invoke("models_preview", { request: { ...request, ops: M.ops } });
+        if (!canOpenSheet(origin)) return;
+        if (baseline.status === 409) { showSaveConflict(); return; }
+        if (baseline.status !== 200) { showError(baseline.body.error || "Could not preview this profile."); return; }
+        original = baseline.body.chains || {};
+      }
+      const result = await invoke("models_preview", { request: { ...request, ops: [...M.ops, op] } });
+      if (!canOpenSheet(origin)) return;
+      if (!modelDraft.current({ revision: M.revision, profile: M.profile, hash: M.data.hash }, { revision, profile, hash })) { showError("The draft changed. Preview again."); return; }
+      if (result.status === 409) { showSaveConflict(); return; }
+      if (result.status !== 200) { showError((result.body.errors || [result.body.error || "Preview failed."]).join("\n")); return; }
+      const before = M.candidate.profiles[target].aliases || {};
+      const after = result.body.config.profiles[target].aliases || {};
+      const chains = result.body.chains || {};
+      const changed = [...new Set([...Object.keys(before), ...Object.keys(after), ...Object.keys(original), ...Object.keys(chains)])].filter(n => JSON.stringify(before[n]) !== JSON.stringify(after[n]) || JSON.stringify(original[n]) !== JSON.stringify(chains[n]));
+      const pins = changed.filter(n => (before[n]?.active || "") !== (after[n]?.active || ""));
+      content.replaceChildren(el("p", { text: `Changed agents: ${changed.join(", ") || "None"}` }), el("p", { text: `Affected pins: ${pins.map(n => `${n}: ${before[n]?.active || "automatic"} → ${after[n]?.active || "automatic"}`).join(", ") || "None"}` }));
+      zak.sheet({ title: label, subtitle: `Profile · ${target}`, content, confirm: { label: "Stage change", disabled: !changed.length }, onConfirm: async c => { if (!modelDraft.current({ revision: M.revision, profile: M.profile, hash: M.data.hash }, { revision, profile, hash })) { c.setStatus("The draft changed. Preview again.", "error"); return { stay: true }; } if (!(await stage(op))) { c.setStatus(M.banner?.message || "Draft changed.", "error"); return { stay: true }; } } });
+    } catch (e) { if (canOpenSheet(origin)) showError(errText(e)); }
+  }
+
+  function replaceModel(targetProfile = M.profile) {
+    if (M.previewRevision !== M.revision) { showError("Wait for the current preview."); return; }
+    let from = "", to = "";
+    const aliases = M.candidate.profiles[targetProfile].aliases || {};
+    const used = [...new Set(Object.values(aliases).flatMap(a => normAlias(a).model.map(x => x.id)))];
+    const content = el("div", { class: "plan" });
+    const source = el("div"), target = el("div");
+    const draw = () => { source.replaceChildren(modelPicker(used, from, "Source model", "source", x => { from = x; draw(); })); target.replaceChildren(modelPicker(M.data.models || [], to, "Target model", "target", x => { to = x; draw(); })); };
+    const effortSelect = el("select", { class: "field", "aria-label": "Replacement effort" }, el("option", { value: "", text: "Keep effort" }), ...(M.data.efforts || []).map(x => el("option", { value: x, text: x })));
+    content.append(el("p", { text: "Source model" }), source, el("p", { text: "Target model" }), target, el("p", { text: "Replacement effort" }), effortSelect); draw();
+    zak.sheet({ title: "Replace model", subtitle: `Profile · ${targetProfile}`, content, confirm: { label: "Preview" }, onConfirm: c => { if (!from || !to || from === to) { c.setStatus("Choose two different models.", "error"); return { stay: true }; } const op = modelDraft.replaceOp(targetProfile, from, to, effortSelect.value); setTimeout(() => previewBulk(op, el("div"), "Review replacement"), 0); } });
+  }
+
+  function groupChain(group, members) {
+    if (M.previewRevision !== M.revision) { showError("Wait for the current preview."); return; }
+    const model = [];
+    const content = el("div", { class: "plan" }, el("p", { text: `${members.length} members, including members hidden by filters.` }));
+    const list = el("div"); content.append(list);
+    function draw() {
+      list.replaceChildren();
+      model.forEach((entry, i) => {
+        const effortSelect = el("select", { class: "field", "aria-label": `Effort for ${entry.id}` }, ...(M.data.efforts || []).map(x => el("option", { value: x, text: x })));
+        effortSelect.value = entry.thinking; effortSelect.addEventListener("change", () => { entry.thinking = effortSelect.value; });
+        list.append(el("div", { class: "inline" }, el("span", { text: entry.id }), effortSelect, el("button", { class: "btn", type: "button", text: "↑", disabled: i === 0, on: { click: () => { [model[i - 1], model[i]] = [model[i], model[i - 1]]; draw(); } } }), el("button", { class: "btn", type: "button", text: "↓", disabled: i === model.length - 1, on: { click: () => { [model[i + 1], model[i]] = [model[i], model[i + 1]]; draw(); } } }), el("button", { class: "btn", type: "button", text: "Remove", on: { click: () => { model.splice(i, 1); draw(); } } })));
+      });
+      list.append(modelPicker((M.data.models || []).filter(id => !model.some(x => x.id === id)), "", "Add model", "bulk-model", id => { model.push({ id, thinking: DEFAULT_EFFORT }); draw(); }));
+    }
+    draw();
+    zak.sheet({ title: `Set model chain · ${group.name}`, content, confirm: { label: "Preview" }, onConfirm: c => { if (!model.length) { c.setStatus("Add a model.", "error"); return { stay: true }; } const op = modelDraft.groupOp(M.profile, group.id, members, model); setTimeout(() => previewBulk(op, el("div"), "Review group chain"), 0); } });
+  }
+
   // ---- toolbar, banner, save ----
   function paintToolbar() {
     if (!ui) return;
-    const n = changedNames().length;
-    ui.revert.disabled = n === 0 || M.saving;
-    ui.save.disabled = n === 0 || M.saving;
-    ui.save.textContent = M.saving ? "Saving…" : n ? `Save ${n} ${n === 1 ? "Change" : "Changes"}…` : "Save Changes…";
+    const n = M.ops.length;
+    M.profileState = modelDraft.profileState(M.profile, M.data?.config, M.candidate);
+    ui.profileStatus.textContent = M.status === "ready" ? modelDraft.profileSummary(M.data, M.candidate.activeProfile) : "";
+    ui.profileStatus.title = ui.profileStatus.textContent;
+    ui.profileStatus.classList.toggle("overridden", !!M.data?.profileError);
+    ui.profileStatus.hidden = !ui.profileStatus.textContent;
+    if (ui.profile) {
+      const config = modelDraft.toolbarConfig(M.status, M.data, M.candidate);
+      [ui.profileWrap, ui.groupFilter, ui.groupMenu].forEach(control => { control.hidden = !config; });
+      ui.profile.replaceChildren(el("span", { class: "profile-trigger-name", text: M.profile || "" }), icon("chevron"));
+      ui.profile.setAttribute("aria-label", `Profile: ${M.profile || ""}`);
+      ui.profile.title = M.profile || "";
+      ui.profile.disabled = M.status !== "ready" || M.saving || !!M.invalidEdit;
+      M.groupFilter = modelDraft.validGroupFilter(M.groupFilter, config?.groups);
+      ui.groupFilter.replaceChildren(el("option", { value: "", text: "All groups" }), ...(config?.groups?.items || []).map(g => el("option", { value: g.id, text: g.name })));
+      ui.groupFilter.value = M.groupFilter;
+      ui.groupMenu.disabled = ui.profile.disabled;
+    }
+    ui.revert.hidden = !n && !M.invalidEdit;
+    ui.revert.disabled = M.saving;
+    ui.save.hidden = M.status !== "ready";
+    const changes = modelReview.changeCount(M.data?.config, M.candidate, M.ops);
+    ui.save.disabled = M.reviewing || changes === 0 || !modelDraft.canSave(M) || M.saving || !M.data || M.data.apiVersion !== 2;
+    ui.save.textContent = M.saving ? "Saving…" : M.reviewing ? "Preparing…" :
+      n && M.previewRevision !== M.revision && !M.invalidEdit && !M.chainError ? "Validating…" :
+      changes ? `Review ${plural(changes, "Change")}…` : "Review Changes…";
+    ui.save.classList.toggle("primary", changes > 0);
+    ui.save.title = changes ? "Review staged changes before saving (⌘S)" : "Edit a model, profile or group to review changes";
   }
 
   function paintBanner() {
@@ -589,8 +810,13 @@
     ui.banner.replaceChildren();
     const b = M.banner;
     if (!b) return;
-    const actions = b.reload ? [el("button", { class: "btn", type: "button", text: "Reload", on: { click: () => load(true) } })] : [];
-    ui.banner.append(zak.banner(b.kind, b.message, actions));
+    const retry = el("button", { class: "btn", type: "button", text: "Try Again", on: { click: () => {
+      M.banner = null;
+      paintBanner();
+      if (b.reload) load(true, true);
+      else runPreview();
+    } } });
+    ui.banner.append(zak.banner(b.kind, b.message, b.retry || b.reload ? [retry] : []));
   }
 
   // ---- save plan sheet ----
@@ -607,43 +833,75 @@
     );
   }
 
-  function saveNode(names) {
-    const root = el("div", { class: "plan" });
-    for (const n of names) {
-      const before = M.orig[n];
-      const after = M.rows[n];
-      const removed = isEmpty(after);
-      const added = isEmpty(before);
-      const lines = [];
-      const chainBefore = chainText(M.orig, n);
-      const chainAfter = chainText(M.rows, n);
-      if (chainBefore !== chainAfter) lines.push(diffLine("Model", chainBefore, chainAfter, removed));
-      if (before.active !== after.active) lines.push(diffLine("Active", dash(before.active), dash(after.active), removed));
-      if (before.inherit !== after.inherit) lines.push(diffLine("Inherit", dash(before.inherit), dash(after.inherit), removed));
-      root.append(
-        el(
-          "section",
-          { class: "plan-host" + (removed ? " remove" : "") },
-          el("div", { class: "plan-host-head" }, el("h3", { text: n }), el("span", { class: "count" + (removed ? " bad" : ""), text: removed ? "Removed" : added ? "New" : "Changed" })),
-          el("ul", { class: "diff" }, ...lines)
-        )
-      );
+  function showSaveConflict(c) {
+    if (!c && !canOpenSheet(ui)) {
+      M.banner = { kind: "error", message: "The configuration changed on disk. Review your draft again.", retry: true };
+      paintBanner();
+      return;
     }
-    return root;
+    if (!c) c = zak.sheet({ title: "Save agent models?", subtitle: M.data.path || "agents.json", subtitleMono: true });
+    const profiles = modelDraft.affectedProfiles(M.ops, M.profile);
+    c.setStatus(`agents.json changed on disk after you loaded it. Nothing was saved. Reloading discards your edits. Affected profiles: ${profiles.join(", ") || "none"}.`, "error");
+    c.setConfirm({ label: "Reload and Discard Edits", danger: true, run: async () => void (await load(true)) });
+    c.setCancelLabel("Keep Editing");
+    setTimeout(() => document.querySelector("#sheet .sheet-buttons button")?.focus(), 0);
+    return { stay: true };
   }
 
   // Save opens the plan sheet. The validator's verdicts (409, 422) stay inside it, so nothing is lost on a refusal.
-  function openSave() {
-    if (M.saving) return;
-    const edits = buildEdits();
-    const names = Object.keys(edits);
-    if (!names.length) return;
-    const label = `Save ${plural(names.length, "change")} to agents.json`;
-    zak.sheet({
+  async function openSave() {
+    if (M.saving || M.reviewing || !canOpenSheet(ui)) return;
+    if (!modelDraft.canSave(M) || !M.changes) return;
+    const currentUi = ui;
+    M.reviewing = true;
+    paintToolbar();
+    const ops = M.ops.slice();
+    const revision = M.revision;
+    const label = `Save ${plural(modelReview.changeCount(M.data.config, M.candidate, ops), "change")}`;
+    const content = el("div", { class: "plan" });
+    const beforeChains = {}, afterChains = {};
+    try {
+      for (const profile of new Set([...Object.keys(M.data.config.profiles), ...Object.keys(M.candidate.profiles)])) {
+        if (M.data.config.profiles[profile]) {
+          const key = JSON.stringify([M.data.hash, profile]);
+          if (!basePreviews.has(key)) {
+            const r = await invoke("models_preview", { request: { apiVersion: 2, baseHash: M.data.hash, profile, ops: [] } });
+            if (!canOpenSheet(currentUi) || revision !== M.revision) return;
+            if (modelDraft.reviewPreviewOutcome(r.status) === "conflict") { showSaveConflict(); return; }
+            if (modelDraft.reviewPreviewOutcome(r.status) === "error") throw new Error("Base preview failed.");
+            basePreviews.set(key, r.body.chains || {});
+          }
+          beforeChains[profile] = basePreviews.get(key);
+        }
+        if (M.candidate.profiles[profile]) {
+          if (profile === M.profile) afterChains[profile] = M.chains;
+          else {
+            const r = await invoke("models_preview", { request: { apiVersion: 2, baseHash: M.data.hash, profile, ops } });
+            if (!canOpenSheet(currentUi) || revision !== M.revision) return;
+            if (modelDraft.reviewPreviewOutcome(r.status) === "conflict") { showSaveConflict(); return; }
+            if (modelDraft.reviewPreviewOutcome(r.status) === "error") throw new Error("Candidate preview failed.");
+            afterChains[profile] = r.body.chains || {};
+          }
+        }
+      }
+    } catch (e) { if (canOpenSheet(currentUi)) showError(errText(e)); return; }
+    finally { M.reviewing = false; paintToolbar(); }
+    if (!canOpenSheet(currentUi) || revision !== M.revision || !modelDraft.canSave(M)) return;
+    const review = modelReview.build(M.data.config, M.candidate, ops, beforeChains, afterChains);
+    if (review.profileChanges.length) content.append(el("h3", { text: "Profiles" }), ...review.profileChanges.map(text => el("p", { text })));
+    for (const profile of review.profiles) {
+      content.append(el("h3", { text: profile.name }));
+      for (const alias of profile.aliases) {
+        const lines = ["model", "inherit", "active"].filter(key => alias.before[key] !== alias.after[key]).map(key => diffLine(key, alias.before[key], alias.after[key], false));
+        content.append(el("section", { class: "plan-host" }, el("h3", { text: alias.agent }), el("ul", { class: "diff" }, ...lines)));
+      }
+    }
+    if (review.groupChanges.length) content.append(el("h3", { text: "Groups" }), ...review.groupChanges.map(text => el("p", { text })));
+    const reviewSheet = zak.sheet({
       title: "Save agent models?",
       subtitle: M.data.path || "agents.json",
       subtitleMono: true,
-      content: saveNode(names),
+      content,
       confirm: { label },
       onConfirm: async (c) => {
         M.saving = true;
@@ -651,19 +909,20 @@
         paintBanner();
         paintToolbar();
         try {
-          const r = await invoke("models_save", { edits, baseHash: M.data.hash == null ? null : M.data.hash });
+          if (revision !== M.revision || !modelDraft.canSave(M)) { c.setStatus("The draft changed. Close this sheet and review it again.", "error"); return { stay: true }; }
+          const r = await invoke("models_save", { request: { apiVersion: 2, ops, baseHash: M.data.hash } });
           if (r.status === 200) {
             const where = (r.body && r.body.path) || M.data.path;
             await load(true);
-            M.banner = { kind: "ok", message: `Saved to ${where}.` };
+            const fallbackNotice = M.banner?.message;
+            M.banner = { kind: "ok", message: `${fallbackNotice ? `${fallbackNotice} ` : ""}Saved to ${where}.${r.body.backupPath ? ` Migration backup: ${r.body.backupPath}` : ""}` };
             paintBanner();
+            const notice = M.banner;
+            setTimeout(() => { if (M.banner === notice) { M.banner = null; paintBanner(); } }, 5000);
             return undefined;
           }
           if (r.status === 409) {
-            c.setStatus("agents.json changed on disk after you loaded it. Nothing was saved. Reloading shows the current file and discards your edits.", "error");
-            c.setConfirm({ label: "Reload and Discard Edits", danger: true, run: async () => void (await load(true)) });
-            c.setCancelLabel("Keep Editing");
-            return { stay: true };
+            return showSaveConflict(c);
           }
           if (r.status === 422) {
             const errs = (r.body && r.body.errors) || ["The configuration is not valid."];
@@ -678,10 +937,16 @@
         }
       },
     });
+    reviewSheet.done.then(saved => {
+      if (!saved && canOpenSheet(currentUi)) ui.save.focus();
+    });
   }
 
   function revert() {
-    for (const n of M.names) M.rows[n] = clone(M.orig[n]);
+    if (profileChangedOnDisk) return load(true);
+    Object.assign(M, modelDraft.revert(M)); M.invalidEdit = null; M.changes = null; M.candidate = M.data.config;
+    M.profile = modelDraft.refreshView(M.profile, M.data).profile;
+    setRows(M.data.config);
     M.banner = null;
     paintBanner();
     paintBody();
@@ -711,9 +976,10 @@
       ui.state.replaceChildren(
         el("h2", { text: "Agent Models is unavailable" }),
         el("p", { text: setupHint() }),
-        el("p", { class: "muted", text: "Install Node.js and make sure it is on your login-shell PATH. Install the kit's z-delegation skill with “zak kit install --global --kit delegation”, then try again." }),
+        el("p", { class: "muted", text: "Check the delegation kit on This Mac and make sure Node.js is on your login-shell PATH." }),
         el("p", { class: "muted mono block", text: M.error || "" }),
-        el("button", { class: "btn", type: "button", text: "Try Again", on: { click: () => load(false) } })
+        el("div", { class: "inline" }, el("button", { class: "btn", type: "button", text: "This Mac", on: { click: () => zak.select("global") } }),
+          el("button", { class: "btn primary", type: "button", text: "Try Again", on: { click: () => load(false) } }))
       );
     }
     if (ready) {
@@ -726,13 +992,21 @@
 
   function render(container) {
     container.replaceChildren();
-    const search = el("input", { class: "field search", type: "search", placeholder: "Search agents", "aria-label": "Search agents", autocomplete: "off", spellcheck: "false" });
+    const search = el("input", { class: "field search", type: "search", placeholder: "Search agents or models", "aria-label": "Search agents or models", title: "Search agents or models (⌘F)", autocomplete: "off", spellcheck: "false" });
     search.value = M.q;
     search.addEventListener("input", () => {
       M.q = search.value;
+      if (M.q.trim()) M.collapsed = {};
       paintBody();
+      ui.table.parentElement.scrollTop = 0;
     });
-    const segDefs = [["all", "All"], ["configured", "Configured"], ["unconfigured", "Not configured"]];
+    search.addEventListener("keydown", e => {
+      if (e.key === "Enter" || e.key === "ArrowDown") {
+        const first = Object.keys(ui.rowRefs)[0];
+        if (first) { e.preventDefault(); selectRow(first, true); }
+      }
+    });
+    const segDefs = [["all", "All"], ["configured", "Set"], ["unconfigured", "Unset"]];
     const seg = el("div", { class: "seg", role: "radiogroup", "aria-label": "Filter agents" });
     const segButtons = segDefs.map(([v, label]) => {
       const b = el("button", { type: "button", role: "radio", "aria-checked": String(M.filter === v), text: label });
@@ -744,19 +1018,139 @@
       return b;
     });
     seg.append(...segButtons);
-    const revertBtn = el("button", { class: "btn", type: "button", text: "Revert", on: { click: revert } });
-    const saveBtn = el("button", { class: "btn primary", type: "button", text: "Save Changes", on: { click: openSave } });
-
+    const profileStatus = el("span", { class: "profile-status", role: "status" });
+    const profile = el("button", { class: "field profile-switcher", type: "button", "aria-label": "Viewed profile", "aria-haspopup": "menu", "aria-expanded": "false" });
+    let popover = null;
+    function closeProfiles(focus = false) {
+      if (!popover) return;
+      zak.closeMenu(); popover.remove(); popover = null;
+      profile.setAttribute("aria-expanded", "false");
+      document.removeEventListener("pointerdown", outsideProfiles, true);
+      if (focus) profile.focus();
+    }
+    function outsideProfiles(e) {
+      if (popover && !popover.contains(e.target) && !profile.contains(e.target) && !e.target.closest?.(".menu")) closeProfiles();
+    }
+    function showProfiles() {
+      if (popover) { closeProfiles(true); return; }
+      popover = el("div", { class: "menu profile-popover", role: "menu" });
+      const states = modelToolbar.profileRows(M.candidate?.profiles, M.data?.config?.activeProfile, M.candidate?.activeProfile, M.profile);
+      states.forEach(state => {
+        const { name } = state;
+        const row = el("div", { class: "menu-item profile-entry", role: "none" });
+        const select = el("button", { type: "button", role: "menuitemradio", "aria-checked": String(state.viewed), "aria-label": state.accessibleName, class: "profile-select", title: name });
+        select.append(el("span", { class: "menu-check", "aria-hidden": "true", title: state.active ? "Active profile" : null }, state.active ? icon("check") : null),
+          el("span", { class: "profile-name", text: name }));
+        if (state.pendingActive) select.append(el("span", { class: "profile-flag", text: "After save" }));
+        select.addEventListener("click", () => { closeProfiles(); M.profile = name; M.revision++; M.changes = null; setRows(M.candidate); paintPage(); runPreview(); profile.focus(); });
+        const more = el("button", { type: "button", class: "icon-btn profile-more", "aria-label": "Actions for " + name, title: "Actions for " + name }, icon("ellipsis"));
+        zak.attachMenu(more, () => profileItems(name));
+        contextTrigger(select, more);
+        row.append(select, more); if (state.viewed) row.classList.add("viewed");
+        popover.append(row);
+      });
+      popover.append(el("div", { class: "menu-sep", role: "separator" }), el("button", { type: "button", class: "menu-item profile-new", role: "menuitem", on: { click: () => { closeProfiles(true); newProfile(); } } }, el("span", { class: "menu-check", "aria-hidden": "true" }, icon("plus")), el("span", { text: "New Profile…" })));
+      popover.addEventListener("keydown", e => {
+        const rows = [...popover.querySelectorAll(".profile-select, .profile-new")];
+        const index = rows.indexOf(document.activeElement);
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") { rows[(index + (e.key === "ArrowDown" ? 1 : -1) + rows.length) % rows.length].focus(); e.preventDefault(); }
+        else if (e.key === "ArrowRight" && index >= 0 && index < states.length) {
+          const more = rows[index].parentElement.querySelector(".profile-more");
+          more._menuFocusReturn = rows[index];
+          more.click();
+          e.preventDefault();
+        }
+        else if (e.key === "Escape") { e.stopPropagation(); closeProfiles(true); e.preventDefault(); }
+        else if (e.key === "Tab") {
+          const entries = [...popover.querySelectorAll("button:not(:disabled)")];
+          if ((e.shiftKey && e.target === entries[0]) || (!e.shiftKey && e.target === entries.at(-1))) closeProfiles(true);
+        }
+      });
+      popover.style.minWidth = `${Math.min(320, Math.max(260, profile.offsetWidth))}px`;
+      profile.parentElement.append(popover); profile.setAttribute("aria-expanded", "true");
+      document.addEventListener("pointerdown", outsideProfiles, true);
+      (popover.querySelector('[aria-checked="true"]') || popover.querySelector(".profile-new")).focus();
+    }
+    profile.addEventListener("click", showProfiles);
+    profile.addEventListener("keydown", e => { if (e.key === "ArrowDown") { e.preventDefault(); if (!popover) showProfiles(); } });
+    function newProfile() {
+      const input = el("input", { class: "field", "aria-label": "Name", value: "" });
+      const source = el("select", { class: "field", "aria-label": "Start from" }, ...Object.keys(M.candidate.profiles).map(name => el("option", { value: name, text: name })));
+      source.value = M.profile;
+      const content = el("div", { class: "plan" }, el("label", {}, "Name", input), el("label", {}, "Start from", source), el("p", { text: "A new profile starts as a full copy. Changes apply when you review and save." }));
+      const sheet = zak.sheet({ title: "New Profile", content, confirm: { label: "Create" }, onConfirm: async c => {
+        const name = input.value.trim();
+        if (!modelToolbar.validProfileName(name, Object.keys(M.candidate.profiles))) {
+          c.setStatus("Use a unique name of 1–64 letters, digits, spaces, periods, underscores or hyphens, starting with a letter or digit.", "error"); return { stay: true };
+        }
+        if (!(await stage({ op: "duplicateProfile", from: source.value, name }))) { c.setStatus(M.banner?.message || "Draft changed.", "error"); return { stay: true }; }
+        M.profile = name; M.revision++; M.changes = null; setRows(M.candidate); paintPage(); runPreview();
+      } });
+      input.focus();
+      sheet.done.then(committed => { if (!committed) profile.focus(); });
+    }
+    function performProfile(action, current) {
+      if (action === "replace") { replaceModel(current); return; }
+      if (action === "active") { stage(modelToolbar.profileOp("active", current)); return; }
+      if (!action) return;
+      const input = el("input", { class: "field", "aria-label": "Profile name", value: action === "rename" ? current : action === "duplicate" ? `${current} copy` : "" });
+      const content = el("div", { class: "plan" });
+      if (action !== "delete") content.append(input);
+      content.append(el("p", { text: "Changes apply when you review and save." }));
+      if (action !== "duplicate") content.append(el("p", { text: "This can invalidate a Z_AGENTS_PROFILE shell override." }));
+      zak.sheet({ title: `${action[0].toUpperCase() + action.slice(1)} ${current}`, content, confirm: { label: action[0].toUpperCase() + action.slice(1), danger: action === "delete" }, onConfirm: async c => {
+        const name = input.value.trim();
+        if (action !== "delete" && !modelToolbar.validProfileName(name, Object.keys(M.candidate.profiles), action === "rename" ? current : null)) {
+          c.setStatus("Use a unique name of 1–64 letters, digits, spaces, periods, underscores or hyphens, starting with a letter or digit.", "error"); return { stay: true };
+        }
+        const op = modelToolbar.profileOp(action, current, name);
+        if (!(await stage(op))) { c.setStatus(M.banner?.message || "Draft changed.", "error"); return { stay: true }; }
+        setRows(M.candidate); paintPage(); runPreview();
+      } });
+    }
+    const groupFilter = el("select", { class: "field", "aria-label": "Filter by group", title: "Filter by group" });
+    groupFilter.addEventListener("change", () => {
+      M.groupFilter = groupFilter.value;
+      if (M.groupFilter) M.collapsed[M.groupFilter] = false;
+      paintBody();
+      ui.table.parentElement.scrollTop = 0;
+    });
+    const profileItems = name => {
+      const rules = modelToolbar.profileRules(name, M.data?.config?.activeProfile, M.candidate?.activeProfile, Object.keys(M.candidate?.profiles || {}).length);
+      const run = action => { closeProfiles(true); performProfile(action, name); };
+      return [
+        { label: 'Rename "' + name + '"…', onSelect: () => run("rename") },
+        { label: 'Duplicate "' + name + '"…', onSelect: () => run("duplicate") },
+        { label: "Replace Model…", onSelect: () => run("replace") },
+        { label: "Make Active on Save", disabled: rules.activeDisabled, onSelect: () => run("active") },
+        { separator: true },
+        { label: 'Delete "' + name + '"…', danger: true, disabled: rules.deleteDisabled, onSelect: () => run("delete") },
+      ];
+    };
+    const profileWrap = el("div", { class: "profile-controls" }, el("span", { class: "muted small", text: "Profile" }),
+      el("div", { class: "menu-wrap profile-wrap" }, profile));
+    const groupMenu = el("button", { class: "btn", type: "button", title: "Manage Groups", "aria-label": "Manage Groups", on: { click: () => manageGroups("manage") } }, icon("folder"), "Groups…");
+    const revertBtn = el("button", { class: "btn", type: "button", text: "Revert All", on: { click: revert } });
+    const saveBtn = el("button", { class: "btn", "data-review": true, type: "button", text: "Review Changes…", on: { click: openSave } });
+    const matches = el("span", { class: "small muted num", role: "status" });
+    const filters = el("div", { class: "model-filters" }, el("span", { class: "search-wrap" }, icon("search"), search), groupFilter, seg);
+    const listHead = el("div", { class: "model-list-head" }, matches, groupMenu);
     const tbody = el("tbody");
     const emptyEl = el("p", { class: "table-empty", hidden: true });
-    const headers = [["agent", "Agent"], ["inherit", "Inherit"], ["model", "Model"]].map(([key, label]) => {
+    const headers = [["agent", "Agent"], ["inherit", "Inherits"], ["model", "Model chain"]].map(([key, label]) => {
       const button = el("button", { type: "button", class: "models-sort" });
       const th = el("th", { scope: "col" }, button);
       const update = () => {
         const active = M.sort.key === key;
         if (active) th.setAttribute("aria-sort", M.sort.dir === 1 ? "ascending" : "descending");
         else th.removeAttribute("aria-sort");
-        button.textContent = label + (active ? (M.sort.dir === 1 ? " ▲" : " ▼") : "");
+        button.replaceChildren(document.createTextNode(label));
+        if (active) {
+          const indicator = icon("chevron");
+          indicator.classList.add("models-sort-indicator");
+          if (M.sort.dir === 1) indicator.classList.add("ascending");
+          button.append(indicator);
+        }
       };
       button.addEventListener("click", () => {
         M.sort = { key, dir: M.sort.key === key ? -M.sort.dir : 1 };
@@ -773,7 +1167,7 @@
       tbody
     );
     const banner = el("div", { class: "banner-slot" });
-    const main = el("div", { class: "models-main" }, banner, el("div", { class: "group table-scroll" }, table, emptyEl));
+    const main = el("div", { class: "models-main" }, banner, filters, el("div", { class: "group table-scroll" }, table, emptyEl), listHead);
     const inspector = el("aside", { class: "inspector", "aria-label": "Inspector" });
     const state = el("div", { class: "empty" });
     const resizer = zak.resizer({ varName: "--inspector-w", min: 240, max: 560, def: 300, key: "zak.inspector-w", grow: -1, label: "Resize inspector" });
@@ -781,16 +1175,25 @@
     container.append(
       el(
         "div",
-        { class: "toolbar", "data-tauri-drag-region": true },
-        el("div", { class: "titles", "data-tauri-drag-region": true }, el("h1", { text: "Agent Models" })),
-        el("div", { class: "actions" }, el("span", { class: "search-wrap" }, icon("search"), search), seg, revertBtn, saveBtn)
+        { class: "toolbar models-toolbar", "data-tauri-drag-region": true },
+        el("div", { class: "titles", "data-tauri-drag-region": true }, el("h1", { text: "Agent Models" }), profileStatus),
+        profileWrap, el("div", { class: "actions" }, revertBtn, saveBtn)
       ),
       el("div", { class: "models-body" }, state, main, inspector, resizer)
     );
-    ui = { root: container, resizer, search, segButtons, revert: revertBtn, save: saveBtn, tbody, empty: emptyEl, banner, main, inspector, state, rowRefs: {} };
+    ui = { root: container, resizer, search, matches, profile, profileWrap, groupFilter, groupMenu, segButtons, revert: revertBtn, save: saveBtn, table, profileStatus, empty: emptyEl, banner, main, inspector, state, rowRefs: {} };
+    const constrainPanes = () => {
+      if (!container.isConnected) return;
+      const root = document.documentElement;
+      const { sidebar, inspector } = modelToolbar.paneWidths(window.innerWidth, parseFloat(root.style.getPropertyValue("--sidebar-w")) || 220, parseFloat(root.style.getPropertyValue("--inspector-w")) || 300);
+      root.style.setProperty("--sidebar-w", `${sidebar}px`);
+      root.style.setProperty("--inspector-w", `${inspector}px`);
+    };
+    constrainPanes();
+    window.addEventListener("resize", constrainPanes, { signal: (() => { const controller = new AbortController(); new MutationObserver((_, observer) => { if (!container.isConnected) { controller.abort(); observer.disconnect(); } }).observe(document.body, { childList: true, subtree: true }); return controller.signal; })() });
     if (M.status === "idle") load(false);
     else paintPage();
   }
 
-  zak.pages.models = { render };
+  zak.pages.models = { render, state: M };
 })();

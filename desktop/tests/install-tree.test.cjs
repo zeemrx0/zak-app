@@ -291,3 +291,64 @@ test("linkFlags keeps the items for a source that saved its item list", () => {
   const flags = linkFlags({ link: "claude", hostInstalled: false, sourceSaved: true, sourceKits: ["general"], items: LIST });
   assert.deepEqual(flags, { follow: "claude", noFollow: false, select: LIST, kits: [] });
 });
+
+test("filtered branches apply only to matching items and leave the full tree intact", () => {
+  const tree = buildSourceTree([inventorySource("first", [GENERAL_KIT], CHAIN), inventorySource("second", [GENERAL_KIT], CHAIN)]);
+  const checked = new Set(["first:general/skills/a", "second:general/skills/b"]);
+  const before = new Set(["first:general/skills/a", "second:general/skills/c"]);
+  const { filterTree } = require("../ui/install-tree.js");
+  const filtered = filterTree(tree, "SKILLS/B", "selected", checked, before);
+  assert.equal(filtered.length, 1);
+  assert.deepEqual(filtered[0].ids, ["second:general/skills/b"]);
+  assert.deepEqual(filtered[0].kits[0].kinds[0].ids, filtered[0].ids);
+  assert.deepEqual(filterTree(tree, "", "changed", checked, before)[0].ids, ["second:general/skills/b", "second:general/skills/c"]);
+  assert.deepEqual(filterTree(tree, "unknown", "all", checked, before), []);
+  assert.equal(filterTree(tree, "", "all", checked, before), tree);
+  assert.equal(tree[1].ids.length, 3);
+});
+
+test("source issues deduplicate messages and preserve every source for diagnostics", () => {
+  const { sourceIssues } = require("../ui/install-tree.js");
+  assert.deepEqual(sourceIssues([["general", "Old lock"], ["other", "Old lock"], ["general", "Old lock"], ["general", "Read failed"], ["valid", null]]),
+    [{ message: "Old lock", names: ["general", "other"] }, { message: "Read failed", names: ["general"] }]);
+});
+
+test("a failed unlink retries only remaining links and preserves mixed locks by default", () => {
+  const { linkState, linkTarget } = require("../ui/install-tree.js");
+  const sources = { first: { origLink: null }, second: { origLink: "claude" } };
+  const state = intent => linkState(sources, intent, "claude", () => true);
+  assert.deepEqual(state(false), { orig: true, on: false, intent: false });
+  const targets = intent => Object.values(sources).map(st => linkTarget(st.origLink, state(intent).intent, "claude", true));
+  assert.deepEqual(targets(false), [null, null]);
+  assert.deepEqual(targets(null), [null, "claude"]);
+  assert.deepEqual(targets(true), ["claude", "claude"]);
+  sources.second.origLink = null;
+  assert.deepEqual(state(false), { orig: false, on: false, intent: null });
+  sources.first.error = "Unreadable lock";
+  assert.deepEqual(state(false), { orig: false, on: false, intent: false });
+});
+
+test("host navigation follows grid order, respects boundaries and handles incomplete rows", () => {
+  const { hostIndex } = require("../ui/install-tree.js");
+  const move = (index, key) => hostIndex(index, key, 7, 3);
+  assert.equal(move(0, "ArrowLeft"), 0);
+  assert.equal(move(1, "ArrowRight"), 2);
+  assert.equal(move(2, "ArrowRight"), 3);
+  assert.equal(move(1, "ArrowDown"), 4);
+  assert.equal(move(4, "ArrowDown"), 4);
+  assert.equal(move(6, "ArrowUp"), 3);
+  assert.equal(move(6, "ArrowRight"), 6);
+  assert.equal(move(2, "End"), 6);
+  assert.equal(move(6, "Home"), 0);
+  assert.equal(move(3, "Tab"), null);
+});
+
+test("host relationships use actual source lock IDs independent of host order", () => {
+  const { hostRelations } = require("../ui/install-tree.js");
+  const hosts = [{ id: "a", label: "First" }, { id: "b", label: "Second" }, { id: "c", label: "Third" }, { id: "d", label: "Fourth" }];
+  const locks = { a: [], b: [{ follows: "a" }], c: [{ follows: "a" }, { follows: "a" }], d: [] };
+  assert.equal(hostRelations(hosts, locks, "a"), "Followed by Second, Third");
+  assert.equal(hostRelations(hosts, locks, "c"), "Follows First");
+  assert.equal(hostRelations(hosts, locks, "d"), "");
+  assert.equal(hostRelations(hosts, { ...locks, d: [{ follows: "unknown" }] }, "d"), "Follows unknown");
+});

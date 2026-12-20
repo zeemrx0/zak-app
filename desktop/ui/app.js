@@ -6,6 +6,7 @@
   const $ = (id) => document.getElementById(id);
   const S = zak.state;
   let addError = null;
+  $("tool-status").append(icon("chevron"));
 
   const pageFor = (id) => (id === "models" ? zak.pages.models : id === "templates" ? zak.pages.templates : id === "sources" ? zak.pages.sources : zak.pages.installs);
 
@@ -35,11 +36,19 @@
     const I = S.installs;
     const installs = el("div", { class: "nav-group", role: "group", "aria-labelledby": "grp-installs" }, el("h2", { class: "nav-title", id: "grp-installs", text: "Installs" }));
     installs.append(navButton("global", "This Mac", "laptop", null, true));
-    if (I) for (const p of I.projects) installs.append(navButton("project:" + p.path, zak.baseName(p.path), "folder", p.path, true));
-    else if (S.installsError) installs.append(el("p", { class: "nav-note bad", text: "Could not read installs." }));
-    if (I && I.projects_error) installs.append(el("p", { class: "nav-note bad", role: "alert", text: I.projects_error }));
-    installs.append(el("button", { class: "nav-item add", type: "button", on: { click: addProject } }, icon("plus"), el("span", { class: "nav-label", text: "Add Project…" })));
-    if (addError) installs.append(el("p", { class: "nav-note bad", role: "alert", text: addError }));
+    const projects = el("div", { class: "nav-group", role: "group", "aria-labelledby": "grp-projects" },
+      el("h2", { class: "nav-title", id: "grp-projects", text: "Projects" }));
+    if (I) {
+      for (const p of I.projects) {
+        const name = zak.baseName(p.path);
+        const label = I.projects.some(other => p !== other && zak.baseName(other.path) === name)
+          ? p.path.split("/").slice(-2).join("/") : name;
+        projects.append(navButton("project:" + p.path, label, "folder", p.path, true));
+      }
+    } else if (S.installsError) projects.append(el("p", { class: "nav-note bad", text: "Could not read installs." }));
+    if (I?.projects_error) projects.append(el("p", { class: "nav-note bad", role: "alert", text: I.projects_error }));
+    projects.append(el("button", { class: "nav-item add", type: "button", on: { click: addProject } }, icon("plus"), el("span", { class: "nav-label", text: "Add Project…" })));
+    if (addError) projects.append(el("p", { class: "nav-note bad", role: "alert", text: addError }));
 
     const config = el(
       "div",
@@ -49,7 +58,7 @@
       navButton("templates", "Templates", "doc"),
       navButton("sources", "Kit Sources", "cube")
     );
-    nav.append(installs, config);
+    nav.append(installs, projects, config);
     markCurrent();
     zak.updateDots();
   }
@@ -66,7 +75,9 @@
     zak.closeMenu();
     S.current = id;
     markCurrent();
-    const page = $("page");
+    // Each route owns its mount point. Late reads from the previous page can no longer repaint this one.
+    const page = el("div", { class: "page-view" });
+    $("page").replaceChildren(page);
     pageFor(id).render(page, id);
   }
   zak.select = select;
@@ -122,11 +133,15 @@
     const text = $("tool-text");
     if (!t) {
       dot.className = "dot off";
-      text.textContent = "Tools unavailable";
+      $("tool-label").textContent = "Tools unavailable";
+      text.textContent = "Check again";
+      $("tool-pop").replaceChildren(el("p", { text: "Could not read tool status." }),
+        el("button", { class: "btn", type: "button", text: "Try Again", on: { click: zak.refreshTools } }));
       return;
     }
     const zakOk = !!t.zak.path;
-    const all = zakOk && !!t.node.path && !!t.z_delegate.path;
+    const all = zakOk && t.node_ok && !!t.z_delegate.path;
+    $("tool-label").textContent = all ? "Local tools" : "Check local tools";
     dot.className = "dot " + (all ? "green" : zakOk ? "amber" : "red");
     text.textContent = zakOk ? `zak ${clean(t.zak.version) || "unknown"} · node ${clean(t.node.version) || "missing"}` : "zak not installed";
     const pop = $("tool-pop");
@@ -169,6 +184,23 @@
     if (e.key === "Escape" && !$("tool-pop").hidden) {
       setPop(false);
       $("tool-status").focus();
+    }
+  });
+
+  document.addEventListener("keydown", e => {
+    if (e.defaultPrevented || e.altKey || e.shiftKey || (!e.metaKey && !e.ctrlKey) || $("sheet").open) return;
+    if (e.key.toLowerCase() === "f") {
+      const field = $("page").querySelector('input.search:not(:disabled)');
+      if (!field || !field.getClientRects().length) return;
+      e.preventDefault();
+      field.select();
+      field.focus();
+    }
+    if (e.key.toLowerCase() === "s") {
+      const review = $("page").querySelector('[data-review]:not(:disabled)');
+      if (!review || !review.getClientRects().length) return;
+      e.preventDefault();
+      review.click();
     }
   });
 

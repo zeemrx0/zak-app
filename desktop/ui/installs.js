@@ -7,10 +7,13 @@
   const T = zak.installTree;
   const V = zak.installTreeView;
 
+  // Only hosts supported by the CLI and Rust runner belong here. Follow is an explicit
+  // capability of a particular pair, independent of the number and order of host rows.
   const HOSTS = [
-    { id: "claude", label: "Claude Code" },
-    { id: "codex", label: "Codex" },
+    { id: "claude", label: "Claude Code", followPeer: "codex" },
+    { id: "codex", label: "Codex", followPeer: "claude" },
   ];
+  const hostMap = () => Object.fromEntries(HOSTS.map(h => [h.id, {}]));
   const VERBS = { install: ["Install", "Installing"], update: ["Update", "Updating"], uninstall: ["Uninstall", "Removing"], apply: ["Apply", "Applying"] };
 
   // location key -> { inv, invLoad, hs, links, expanded, states, busy, notes, results }
@@ -23,14 +26,13 @@
   const checkedOnce = new Set();
   let view = null; // refs of the page currently on screen
 
-  const HELP = "Check items to install on each agent. Nothing changes until you review the plan.";
   const KIT_PATH_HINT = /add a kit source/i;
   const LEGACY_TEXT = "This location has a tier-based install from an older zak. Uninstall it with zak 0.5.x, then install again.";
 
   const keyOf = (loc) => (loc.path == null ? "global" : "project:" + loc.path);
   const nameOf = (loc) => (loc.path == null ? "This Mac" : zak.baseName(loc.path));
   const hostOf = (id) => HOSTS.find((h) => h.id === id);
-  const otherOf = (id) => (id === "claude" ? "codex" : "claude");
+  const hostLabel = id => hostOf(id)?.label || id;
   const scopeOf = (loc) => (loc.path == null ? { kind: "global" } : { kind: "project", path: loc.path });
   const sorted = (set) => [...set].sort();
   const pairKey = (host, source) => `${host}|${source}`;
@@ -45,7 +47,7 @@
     const key = keyOf(loc);
     let s = stores.get(key);
     if (!s) {
-      s = { inv: null, invLoad: null, hs: null, links: null, expanded: new Set(), states: { claude: {}, codex: {} }, busy: false, notes: [], results: [] };
+      s = { inv: null, invLoad: null, hs: null, links: null, host: HOSTS[0].id, expanded: new Set(), initialized: new Set(), query: "", filter: "all", filteredClosed: new Set(), states: hostMap(), busy: false, notes: [], results: [] };
       stores.set(key, s);
     }
     return s;
@@ -74,23 +76,28 @@
 
   // Adopts an inventory. A pair with staged edits keeps them (minus items the kit no longer lists). A pair with
   // none follows the lock again, so a change made outside the app shows up on the next read.
-  function applyInventory(store, inv) {
+  function applyInventory(store, inv, loc) {
     const prior = store.hs;
     const priorLinks = store.links;
-    store.hs = { claude: {}, codex: {} };
+    store.hs = hostMap();
     store.links = {};
     for (const h of HOSTS) {
-      let untouched = true;
-      let orig = false;
-      for (const src of inv.sources.filter((s) => !s.error)) {
+      // A temporarily unreadable source or lock carries no new selection information.
+      for (const src of inv.sources) {
+        const old = prior?.[h.id]?.[src.name];
+        if (src.error || src.hosts[h.id]?.error) {
+          if (old) {
+            store.hs[h.id][src.name] = { ...old, error: src.error || src.hosts[h.id].error };
+          } else {
+            store.hs[h.id][src.name] = { origExplicit: new Set(), explicit: new Set(), origLink: null, error: src.error || src.hosts[h.id].error };
+          }
+          continue;
+        }
         const known = new Set(src.items.map((i) => i.id));
         const from = src.hosts[h.id] || {};
         const origSet = new Set((from.selected || []).filter((id) => known.has(id)));
         const origLink = from.follows || null;
-        if (origLink) orig = true;
-        const old = prior && prior[h.id] && prior[h.id][src.name];
         const same = !old || T.sameSet(T.closure(old.explicit, src.items), T.closure(old.origExplicit, src.items));
-        if (!same) untouched = false;
         store.hs[h.id][src.name] = {
           origExplicit: origSet,
           origLink,
@@ -98,9 +105,8 @@
           error: from.error || null,
         };
       }
-      const oldLink = priorLinks && priorLinks[h.id];
-      if (oldLink && oldLink.on !== oldLink.orig) untouched = false;
-      store.links[h.id] = { orig, on: untouched || !oldLink ? orig : oldLink.on };
+      store.links[h.id] = T.linkState(store.hs[h.id], priorLinks?.[h.id]?.intent, h.followPeer,
+        name => !!h.followPeer && installedPair(loc, h.followPeer, name));
     }
   }
 
@@ -114,7 +120,7 @@
       .then((inv) => {
         if (!validInventory(inv)) throw new Error("The kit returned an unexpected inventory.");
         store.inv = inv;
-        applyInventory(store, inv);
+        applyInventory(store, inv, loc);
         return inv;
       })
       .catch((e) => {
@@ -141,9 +147,9 @@
 
   // The host this pair would follow after Apply, or null. A source the other host lacks is left alone.
   function pairLink(store, loc, h, source) {
-    const other = otherOf(h);
-    if (!store.links[h].on) return null;
-    return installedPair(loc, other, source) ? other : null;
+    const peer = hostOf(h).followPeer;
+    const original = store.hs[h][source].origLink;
+    return peer ? T.linkTarget(original, store.links[h].intent, peer, installedPair(loc, peer, source)) : original;
   }
 
   // The checked set this pair would have after Apply, and the set its lock records now.
@@ -151,7 +157,7 @@
   function afterSet(store, loc, h, source) {
     const st = store.hs[h][source];
     const link = pairLink(store, loc, h, source);
-    if (link) return closureOf(store, source, store.hs[link][source].origExplicit);
+    if (link && link !== st.origLink) return closureOf(store, source, store.hs[link][source].origExplicit);
     if (store.links[h].on || st.origLink) return beforeSet(store, h, source);
     return closureOf(store, source, st.explicit);
   }
@@ -224,7 +230,7 @@
     const link = pairLink(store, loc, h.id, source);
     if (link) {
       const select = sorted(store.hs[link][source].origExplicit);
-      if (!select.length) return `${h.label} · ${source} skipped: ${hostOf(link).label} has no items.`;
+      if (!select.length) return `${h.label} · ${source} skipped: ${hostLabel(link)} has no items.`;
       const lock = lockOf(loc, link, source);
       const flags = T.linkFlags({
         link,
@@ -277,6 +283,10 @@
       }
       for (const { name: source } of okSources(store)) {
         const installed = installedPair(loc, h.id, source);
+        if (store.hs[h.id][source].error) {
+          skipped.push(`${h.label} · ${source} skipped: unreadable lock.`);
+          continue;
+        }
         if (kind === "install" ? installed : !stagedPair(store, loc, h.id, source)) continue;
         const job = { host: h, source };
         const note = selectionJob(loc, store, h, source, job);
@@ -296,12 +306,10 @@
   const live = (key) => view && view.key === key && view.root.isConnected;
 
   function stateView(loc, store, h) {
-    const hasStaged = staged(store, loc, h);
-    if (!installedHost(loc, h)) return hasStaged ? { text: "Install staged", dot: "amber", title: "Items are staged for install. Apply them in the card." } : { text: "Not installed", dot: "off" };
+    if (readable(store) && okSources(store).some(src => store.hs[h][src.name]?.error)) return { text: "Lock error", dot: "red" };
+    if (!installedHost(loc, h)) return { text: "Not installed", dot: "off" };
     const subs = lockSources(loc, h).map((source) => ({ source, ...(store.states[h][source] || { kind: "idle" }) }));
     const some = (kind) => subs.filter((s) => s.kind === kind);
-    // Not checking: staged edits beat the check result, because the toolbar actions ignore them until applied.
-    if (!some("checking").length && hasStaged) return { text: "Items changed", dot: "amber", title: "Item changes are staged. Apply them in the card." };
     if (some("checking").length) return { text: "Checking…", dot: "busy" };
     const failed = some("failed");
     if (failed.length) return { text: "Check failed", dot: "red", title: failed.map((f) => `${f.source}: ${f.detail}`).join("\n") };
@@ -317,7 +325,10 @@
     const loc = findLoc(key);
     if (!loc || !checkedOnce.has(key)) return null;
     const store = getStore(loc);
-    const dots = HOSTS.filter((h) => installedHost(loc, h.id)).map((h) => stateView(loc, store, h.id));
+    if (loc.error || loc.legacy || store.inv?.error || badSources(store).length) return { dot: "red", text: "Needs attention" };
+    const dots = HOSTS.map(h => stateView(loc, store, h.id)).filter(s => s.text !== "Not installed");
+    if (dots.some(d => d.dot === "red")) return { dot: "red", text: "Needs attention" };
+    if (HOSTS.some(h => staged(store, loc, h.id))) return { dot: "amber", text: "Staged changes" };
     if (!dots.length || dots.some((d) => d.dot === "busy" || d.dot === "off")) return null;
     const worst = dots.find((d) => d.dot === "red") || dots.find((d) => d.dot === "amber") || dots[0];
     return { dot: worst.dot, text: worst.text };
@@ -328,11 +339,12 @@
     if (store.inv.error) {
       const actions = KIT_PATH_HINT.test(store.inv.error)
         ? [el("button", { class: "btn", type: "button", text: "Open Kit Sources", on: { click: () => zak.select("sources") } })]
-        : [];
+        : [el("button", { class: "btn", type: "button", text: "Try Again", disabled: store.busy, on: { click: () => runCheck(view.key) } })];
       return [zak.banner("error", `Could not read the kit items: ${store.inv.error}`, actions)];
     }
     const bad = badSources(store);
-    return bad.length ? [zak.banner("error", bad.map((s) => `Could not read kit source ${s.name}: ${s.error}`))] : [];
+    return bad.length ? [zak.banner("error", bad.map((s) => `Could not read kit source ${s.name}: ${s.error}`),
+      [el("button", { class: "btn", type: "button", text: "Open Kit Sources", on: { click: () => zak.select("sources") } })])] : [];
   }
 
   function paint(key) {
@@ -346,12 +358,16 @@
       r.dot.className = "dot " + sv.dot;
       r.text.textContent = sv.text;
       r.cell.title = sv.title || "";
-      r.cell.classList.toggle("bad", sv.dot === "red");
+      r.cell.className = "state " + sv.dot;
     }
     view.checkBtn.disabled = store.busy;
+    const anyStaged = HOSTS.some(h => staged(store, loc, h.id));
+    view.updateBtn.hidden = anyStaged || !HOSTS.some(h => installedHost(loc, h.id));
     view.updateBtn.disabled = store.busy;
+    view.updateBtn.classList.toggle("primary", HOSTS.some(h => stateView(loc, store, h.id).dot === "amber"));
     view.moreBtn.disabled = store.busy;
-    view.checkBtn.textContent = store.busy ? "Working…" : "Check";
+    view.checkBtn.lastElementChild.textContent = store.busy ? "Checking…" : "Check";
+    view.checkBtn.classList.toggle("checking", store.busy);
     view.notes.replaceChildren(...store.notes.map((n) => el("li", { text: n })));
     view.notes.hidden = store.notes.length === 0;
     view.results.replaceChildren(...store.results.map((r) => zak.banner(r.kind, r.text)));
@@ -370,7 +386,7 @@
     await loadInventory(key);
     const { jobs, skipped } = jobsFor("check", loc, store, null);
     store.notes = skipped;
-    store.states = { claude: {}, codex: {} };
+    store.states = hostMap();
     for (const job of jobs) store.states[job.host.id][job.source] = { kind: "checking" };
     paint(key);
     const reported = new Set();
@@ -447,10 +463,10 @@
       const delta = T.itemDelta(beforeSet(store, p.host.id, p.source), closureOf(store, p.source, after));
       if (delta.added.length || delta.removed.length) out.push(itemsLine(store, p.source, delta));
     }
-    if (job && job.follow && p.host.id === job.host.id) out.push(el("p", { class: "plan-line", text: `Follows ${hostOf(job.follow).label}.` }));
+    if (job && job.follow && p.host.id === job.host.id) out.push(el("p", { class: "plan-line", text: `Follows ${hostLabel(job.follow)}.` }));
     else if (job && job.noFollow && p.host.id === job.host.id) {
       const was = store.hs && store.hs[p.host.id][p.source] && store.hs[p.host.id][p.source].origLink;
-      out.push(el("p", { class: "plan-line", text: was ? `Stops following ${hostOf(was).label}. Installed files stay.` : "Stops following." }));
+      out.push(el("p", { class: "plan-line", text: was ? `Stops following ${hostLabel(was)}. Installed files stay.` : "Stops following." }));
     } else if (job && p.host.id !== job.host.id) out.push(el("p", { class: "plan-line", text: `Follows ${job.host.label}.` }));
     return out;
   }
@@ -601,7 +617,12 @@
     if (!loc) return;
     const store = getStore(loc);
     if (store.busy) return;
+    const openingHost = store.host;
+    const fromToolbar = kind === "update" && !only && !view.updateBtn.hidden;
     const { jobs, skipped } = jobsFor(kind, loc, store, only || null);
+    if (kind === "update" && HOSTS.some(h => staged(store, loc, h.id))) {
+      skipped.unshift("This update uses the saved selection. Staged items stay in your draft.");
+    }
     store.busy = true;
     store.results = [];
     paint(key);
@@ -698,7 +719,7 @@
     }
 
     const ctl = zak.sheet({
-      title: kind === "apply" ? `Apply changes on ${nameOf(loc)}` : `${VERBS[kind][0]} kit on ${nameOf(loc)}`,
+      title: kind === "apply" ? `Review ${hostOf(only).label} changes · ${nameOf(loc)}` : `${VERBS[kind][0]} kit on ${nameOf(loc)}`,
       subtitle: loc.path || "Global install",
       subtitleMono: loc.path != null,
       content: el("p", { class: "loading", text: "Planning changes…" }),
@@ -710,11 +731,21 @@
     await ctl.done;
     store.busy = false;
     if (touched) {
+      // Only discard the drafts that actually ran. Other hosts and projects may still be staged.
+      for (const job of jobs) {
+        if (!["apply", "install"].includes(kind) || outcomes[pairKey(job.host.id, job.source)]?.kind !== "done") continue;
+        delete store.hs[job.host.id][job.source];
+      }
+      store.inv = null;
       await zak.refreshInstalls();
-      runCheck(key);
+      await runCheck(key);
     } else {
       paint(key);
     }
+    if (!live(key) || store.host !== openingHost || document.querySelector("dialog[open]")) return;
+    const trigger = kind === "apply" ? view.root.querySelector("[data-review]") : fromToolbar ? view.updateBtn : view.moreBtn;
+    if (trigger && !trigger.disabled && !trigger.hidden) trigger.focus();
+    else view.root.querySelector('.host-option[aria-pressed="true"]')?.focus();
   }
 
   // ---- page ----
@@ -728,62 +759,73 @@
   function changeInfo(store, loc, h) {
     let added = 0;
     let removed = 0;
-    let link = 0;
-    let unlink = 0;
+    const link = [];
+    const unlink = [];
     for (const source of stagedSources(store, loc, h)) {
       const st = store.hs[h][source];
       const delta = T.itemDelta(beforeSet(store, h, source), afterSet(store, loc, h, source));
       added += delta.added.length;
       removed += delta.removed.length;
       const target = pairLink(store, loc, h, source);
-      if (target && target !== st.origLink) link++;
-      else if (!target && st.origLink) unlink++;
+      if (target && target !== st.origLink) link.push(hostLabel(target));
+      else if (!target && st.origLink) unlink.push(hostLabel(st.origLink));
     }
     const parts = [];
     if (added) parts.push(`Install ${plural(added, "item")}.`);
     if (removed) parts.push(`Remove ${plural(removed, "item")}.`);
-    if (link) parts.push(`Follow ${hostOf(otherOf(h)).label}.`);
-    if (unlink) parts.push(`Stop following ${hostOf(otherOf(h)).label}.`);
-    return { text: parts.join(" "), n: added + removed + link + unlink };
+    if (link.length) parts.push(`Follow ${[...new Set(link)].join(", ")}.`);
+    if (unlink.length) parts.push(`Stop following ${[...new Set(unlink)].join(", ")}.`);
+    return { text: parts.join(" "), n: added + removed + link.length + unlink.length };
   }
 
-  // One card per host: its state, the link row, the Source > Kit > Kind > Item tree (or the follower summary), and
-  // its own Apply, Revert and Update. Edits only stage changes; Apply runs that host's changes, one run per source,
-  // through the plan sheet.
+  // Health summaries remain independent of the one host draft under review.
   function agentCards(loc, store, key, rows) {
-    const grid = el("div", { class: "agent-grid" });
-    const cards = HOSTS.map((h) => {
-      const dot = el("span", { class: "dot off" });
-      const text = el("span", { class: "status-text" });
-      const cell = el("span", { class: "state" }, dot, text);
-      rows[h.id] = { dot, text, cell };
-      const versions = [...new Set(loc.hosts[h.id].map((l) => l.kit_version))];
-      const body = el("div", { class: "agent-body" });
-      const subtitle = el("span", { class: "muted num" });
-      const leaderNote = el("span", { class: "muted" });
-      const summary = el("p", { class: "agent-summary", "aria-live": "polite" });
-      const actions = el("div", { class: "agent-actions" });
-      const card = el(
-        "section",
-        { class: "group agent", "aria-labelledby": `agent-${h.id}` },
-        el(
-          "header",
-          { class: "agent-head" },
-          el("div", { class: "agent-title" }, el("h3", { id: `agent-${h.id}`, text: h.label }), subtitle, leaderNote),
-          cell
-        ),
-        body,
-        el("div", { class: "group-foot agent-foot" }, summary, actions)
-      );
-      return { h, body, summary, actions, card, subtitle, leaderNote, versions };
+    const grid = el("div", { class: "agents" });
+    const { node: selector, cards } = V.hostSelector(HOSTS, store.host, id => {
+      store.host = id;
+      store.filteredClosed.clear();
+      paintCards();
+      body.scrollTop = 0;
     });
-    grid.append(...cards.map((c) => c.card));
+    for (const card of cards) rows[card.h.id] = card;
+    const title = el("h2", { id: "host-items" });
+    const body = el("div", { class: "agent-body" });
+    const summary = el("p", { class: "agent-summary", role: "status" });
+    const actions = el("div", { class: "agent-actions" });
+    const search = el("input", { type: "search", class: "field search", placeholder: "Search items", "aria-label": "Search kit items", value: store.query, spellcheck: "false" });
+    const filter = el("select", { class: "field tree-filter", "aria-label": "Filter kit items" },
+      ...[["all", "All items"], ["selected", "Selected"], ["changed", "Staged"]].map(([value, text]) => el("option", { value, text })));
+    filter.value = store.filter;
+    const expand = el("button", { class: "icon-btn", type: "button" });
+    const tools = el("div", { class: "tree-tools" }, el("span", { class: "search-wrap" }, icon("search"), search), filter, expand);
+    function applyFilter() {
+      store.query = search.value;
+      store.filter = filter.value;
+      store.filteredClosed.clear();
+      paintCards();
+      body.scrollTop = 0;
+    }
+    search.addEventListener("input", applyFilter);
+    filter.addEventListener("change", applyFilter);
+    const filtering = () => !!store.query.trim() || store.filter !== "all";
+    const footer = el("div", { class: "agent-foot" }, summary, actions);
+    const panel = el("section", { class: "group agent-panel", id: "host-editor", "aria-labelledby": "host-items" },
+      el("div", { class: "agent-head" }, title, tools), body, footer);
+    grid.append(selector, panel);
 
     const treeCache = { inv: null, tree: null };
     function treeFor(inv) {
       if (treeCache.inv !== inv) {
         treeCache.inv = inv;
         treeCache.tree = T.buildSourceTree(inv.sources);
+        for (const h of HOSTS) for (const source of treeCache.tree) {
+          const node = treeCache.tree.length > 1 ? source : source.kits[0];
+          const id = node && `${h.id}|${node.key}`;
+          if (id && !store.initialized.has(id)) {
+            store.expanded.add(id);
+            store.initialized.add(id);
+          }
+        }
       }
       return treeCache.tree;
     }
@@ -811,6 +853,7 @@
     }
     // A source, kit or kind node lies inside one source.
     function setNode(h, keys) {
+      if (!keys.length) return;
       const { source } = T.splitKey(keys[0]);
       const st = store.hs[h.id][source];
       st.explicit = T.toggleNode(st.explicit, keys.map((k) => T.splitKey(k).id), closureOf(store, source, st.explicit));
@@ -818,70 +861,124 @@
     }
     function setExpanded(h, nodeKey) {
       const k = `${h.id}|${nodeKey}`;
-      if (store.expanded.has(k)) store.expanded.delete(k);
-      else store.expanded.add(k);
+      const list = filtering() ? store.filteredClosed : store.expanded;
+      if (list.has(k)) list.delete(k);
+      else list.add(k);
       paint(key);
     }
     function setLink(h, on) {
-      store.links[h.id].on = on;
-      for (const st of Object.values(store.hs[h.id])) st.explicit = new Set(st.origExplicit);
+      const link = store.links[h.id];
+      link.on = on;
+      link.intent = on === link.orig ? null : on;
       paint(key);
     }
     function revert(h) {
       store.links[h.id].on = store.links[h.id].orig;
+      store.links[h.id].intent = null;
       for (const st of Object.values(store.hs[h.id])) st.explicit = new Set(st.origExplicit);
       paint(key);
     }
 
     // Why the "Same as" switch is off for this host, or "" when it works.
-    function linkBlock(h) {
-      const other = hostOf(otherOf(h.id));
+    function linkBlock(h, other) {
       if (!installedHost(loc, other.id)) return `Install ${other.label} first.`;
-      if (store.links[other.id].on || Object.values(store.hs[other.id]).some((st) => st.origLink === h.id)) return `${other.label} follows this agent.`;
+      if (store.links[other.id].on || loc.hosts[other.id].some(l => l.follows === h.id) || Object.values(store.hs[other.id]).some((st) => st.origLink === h.id)) return `${other.label} follows this agent.`;
+      if (Object.values(store.hs[other.id]).some(st => st.error)) return `Check the ${other.label} locks first.`;
       return "";
     }
 
-    function paintBody(c) {
-      const { h } = c;
+    function diagnostics(h) {
+      const issues = T.sourceIssues([
+        ...Object.entries(store.states[h.id]).filter(([, state]) => state.kind === "failed").map(([source, state]) => [source, state.detail]),
+        ...okSources(store).map(src => [src.name, store.hs[h.id][src.name].error]),
+      ]);
+      if (!issues.length) return null;
+      const legacy = issues.some(i => /tier-based/i.test(i.message));
+      const symlink = issues.some(i => /refusing symlink/i.test(i.message));
+      const message = symlink ? `A ${h.label} lock is a symbolic link. Check the host folder and use the original kit location.`
+        : legacy ? "This host has an older install. Remove it with zak 0.5.x, then install again."
+        : issues.length === 1 ? firstLine(issues[0].message) : `Check failed for ${h.label}. Review the source errors before retrying.`;
+      const details = el("details", { class: "diagnostics" }, el("summary", { text: "Source details" }),
+        ...issues.map(i => el("p", {}, el("strong", { text: i.names.join(", ") }), el("span", { class: "mono block", text: i.message }))));
+      details.open = store.details === h.id;
+      details.addEventListener("toggle", () => { if (details.isConnected) store.details = details.open ? h.id : null; });
+      return el("div", { class: "host-error", role: "status" }, el("p", { text: message }), details);
+    }
+
+    function paintBody(h) {
       const inv = store.inv;
+      tools.hidden = true;
       if (!inv) return [el("p", { class: "loading card-note", text: "Reading items…" })];
-      if (inv.error) return [el("p", { class: "muted card-note", text: "Items are unavailable. Check and Update still work from the lock." })];
-      const tree = treeFor(inv);
-      if (!tree.length) return [el("p", { class: "muted card-note", text: "No kit source could be read. Open Kit Sources to fix or add one." })];
-      const problems = okSources(store).map((s) => store.hs[h.id][s.name].error && `${s.name}: ${store.hs[h.id][s.name].error}`).filter(Boolean);
-      if (problems.length) return [el("p", { class: "plan-error card-note", text: `Could not read the lock: ${problems.join("; ")}` })];
-      const other = hostOf(otherOf(h.id));
-      const reason = linkBlock(h);
+      if (inv.error) return [el("p", { class: "muted card-note", text: "Items are unavailable. You can still check saved installs." })];
+      const catalog = treeFor(inv);
+      if (!catalog.some(source => source.ids.length)) return [
+        el("div", { class: "empty" }, el("h2", { text: "No kit items available" }), el("p", { class: "help", text: "Choose a local kit folder to see its rules, skills and agents." }),
+          el("button", { class: "btn", type: "button", text: "Open Kit Sources", on: { click: () => zak.select("sources") } }))];
+      if (okSources(store).some(s => store.hs[h.id][s.name].error)) return [];
+      const other = hostOf(h.followPeer);
+      const leaders = [...new Set(Object.values(store.hs[h.id]).map(st => st.origLink).filter(Boolean))];
+      const canFollow = other && leaders.every(id => id === other.id);
       const nodes = [];
-      if (!reason.includes("follows this agent")) nodes.push(
-        V.linkRow({ hostId: h.id, otherLabel: other.label, on: store.links[h.id].on, disabled: store.busy || !!reason || loc.legacy, reason, onChange: (on) => setLink(h, on) })
-      );
+      if (canFollow) {
+        const reason = linkBlock(h, other);
+        if (!reason.includes("follows this agent")) nodes.push(
+          V.linkRow({ hostId: h.id, otherLabel: other.label, on: store.links[h.id].on, disabled: store.busy || !!reason || loc.legacy, reason, onChange: (on) => setLink(h, on) })
+        );
+      }
       if (store.links[h.id].on) {
         let count = 0;
         let total = 0;
         for (const s of okSources(store)) {
           total += s.items.length;
-          if (installedPair(loc, other.id, s.name)) count += beforeSet(store, other.id, s.name).size;
+          count += afterSet(store, loc, h.id, s.name).size;
         }
-        nodes.push(V.summary(T.followSummary(other.label, count, total)));
+        const names = leaders.length ? leaders.map(hostLabel).join(", ") : other.label;
+        nodes.push(V.summary(T.followSummary(names, count, total)));
         return nodes;
       }
       const checked = checkedKeys(h);
       const before = beforeKeys(h);
       const unlinking = store.links[h.id].orig;
+      tools.hidden = false;
+      const tree = T.filterTree(catalog, store.query, store.filter, checked, before);
+      const isExpanded = k => filtering() ? !store.filteredClosed.has(`${h.id}|${k}`) : store.expanded.has(`${h.id}|${k}`);
+      const nodesInTree = tree.flatMap(s => [
+        ...(catalog.length > 1 ? [s.key] : []),
+        ...s.kits.flatMap(k => [...(catalog.length === 1 || s.kits.length > 1 ? [k.key] : []), ...k.kinds.map(kind => kind.key)]),
+      ]);
+      const collapse = nodesInTree.every(isExpanded);
+      expand.disabled = !nodesInTree.length;
+      expand.title = collapse ? "Collapse all" : "Expand all";
+      expand.setAttribute("aria-label", expand.title);
+      expand.replaceChildren(icon(collapse ? "collapse" : "expand"));
+      expand.onclick = () => {
+        const list = filtering() ? store.filteredClosed : store.expanded;
+        for (const k of nodesInTree) {
+          if (collapse === filtering()) list.add(`${h.id}|${k}`);
+          else list.delete(`${h.id}|${k}`);
+        }
+        paintCards();
+      };
+      if (!tree.length) {
+        nodes.push(el("div", { class: "empty" }, el("h2", { text: "No matching items" }),
+          el("button", { class: "btn", type: "button", text: "Clear Filters", on: { click: () => { search.value = ""; filter.value = "all"; applyFilter(); search.focus(); } } })));
+        return nodes;
+      }
+      if (filtering()) nodes.push(el("p", { class: "filter-hint", text: "Group checkboxes affect matching items only. Required items are included automatically." }));
       nodes.push(
         V.tree({
           hostId: h.id,
           hostLabel: h.label,
           tree,
-          showSources: tree.length > 1,
+          showSources: catalog.length > 1,
+          multiKit: new Set(catalog.filter(s => s.kits.length > 1).map(s => s.source)),
           sourceStates: store.states[h.id],
           checked,
           locked: lockedKeys(h),
           changed: (id) => checked.has(id) !== before.has(id),
-          expanded: { has: (k) => store.expanded.has(`${h.id}|${k}`) },
+          expanded: { has: isExpanded },
           disabled: store.busy || unlinking || loc.legacy,
-          reason: loc.legacy ? "Uninstall the older install first." : unlinking ? `Apply to stop following ${other.label} first.` : "",
+          reason: loc.legacy ? "Uninstall the older install first." : unlinking ? "Review the unlink before editing individual items." : "",
           onItem: (id, on) => setItem(h, id, on),
           onNode: (ids) => setNode(h, ids),
           onExpand: (k) => setExpanded(h, k),
@@ -901,45 +998,50 @@
           const st = store.hs[h.id][source];
           return installedPair(loc, h.id, source) && !pairLink(store, loc, h.id, source) && !store.links[h.id].on && !st.origLink && closureOf(store, source, st.explicit).size === 0;
         });
-        c.summary.className = "agent-summary";
-        c.summary.textContent = emptied.length ? `Select at least one item from ${emptied.join(", ")}. Use Uninstall… under More to remove the kit.` : info.text;
+        c.summary.className = "agent-summary" + (emptied.length ? " bad" : "");
+        c.summary.textContent = emptied.length ? `Select at least one item from ${emptied.join(", ")}. Use Uninstall… under More to remove the kit.` : h.label + " · " + info.text;
         c.actions.replaceChildren(
           el("button", { class: "btn", type: "button", text: "Revert", disabled: store.busy, on: { click: () => revert(h) } }),
-          el("button", { class: "btn", type: "button", text: `Apply ${plural(info.n, "Change")}…`, disabled: store.busy || emptied.length > 0 || loc.legacy, on: { click: () => openPlan("apply", key, h.id) } })
+          el("button", { class: "btn primary", "data-review": true, type: "button", text: `Review ${plural(info.n, "Change")}…`, disabled: store.busy || emptied.length > 0 || loc.legacy, on: { click: () => openPlan("apply", key, h.id) } })
         );
         return;
       }
       c.summary.className = "agent-summary muted";
-      if (!locks.length) c.summary.textContent = "Check items to install the kit.";
-      else if (readable(store) && okSources(store).some((s) => store.hs[h.id][s.name].error)) c.summary.textContent = "Could not read the lock.";
+      if (ready && locks.length && store.links[h.id].on && body.querySelector(".switch")) c.summary.textContent = "Turn off Follow to choose items independently.";
+      else if (ready && !tools.hidden) c.summary.textContent = "Select items to stage changes. Review the file plan before applying.";
       else c.summary.parentElement.hidden = true;
       c.actions.replaceChildren();
     }
 
     function paintCards() {
-      // Rows are rebuilt on every change, so keep keyboard focus on the same control.
       const focused = grid.contains(document.activeElement) ? document.activeElement.getAttribute("data-focus") : null;
       for (const c of cards) {
-        const other = hostOf(otherOf(c.h.id));
-        const inventoryReadable = readable(store);
-        const following = inventoryReadable ? store.links[c.h.id].on : loc.hosts[c.h.id].some((lock) => lock.follows === other.id);
-        const count = readable(store) ? okSources(store).reduce((n, source) => n + beforeSet(store, c.h.id, source.name).size, 0) : 0;
-        c.subtitle.textContent = c.versions.length ? `Kit ${c.versions.join(", ")} · ${following ? `follows ${other.label}` : `${plural(loc.hosts[c.h.id].reduce((n, l) => n + l.kits.length, 0), "kit")}${inventoryReadable ? `, ${plural(count, "item")}` : ""}`}` : "";
-        c.leaderNote.textContent = ((store.links && store.links[other.id].on) || loc.hosts[other.id].some((lock) => lock.follows === c.h.id)) ? `${other.label} follows this agent` : "";
-        const failures = Object.entries(store.states[c.h.id]).filter(([, state]) => state.kind === "failed");
-        const issue = failures.length ? el("div", { class: "banner error card-issues", role: "status" }, el("div", { class: "banner-body" }, ...failures.map(([source, state]) => {
-          const detail = String(state.detail || "");
-          const split = detail.indexOf(": ");
-          return el("div", {}, el("span", { class: "issue-source", text: source }), ": ", split > 0 && detail.slice(0, split).includes("/") ? el("span", { class: "mono", text: detail.slice(0, split) }) : null, split > 0 && detail.slice(0, split).includes("/") ? detail.slice(split) : detail);
-        }))) : null;
-        c.body.replaceChildren(...(issue ? [issue] : []), ...paintBody(c));
-        paintFoot(c);
+        const id = c.h.id;
+        const locks = loc.hosts[id];
+        const versions = [...new Set(locks.map(l => l.kit_version).filter(Boolean))];
+        const known = readable(store) && locks.every(lock => store.hs[id][lock.source] && !store.hs[id][lock.source].error);
+        const count = known ? okSources(store).reduce((n, src) => n + beforeSet(store, id, src.name).size, 0) : 0;
+        const details = [
+          locks.length ? plural(locks.reduce((n, l) => n + l.kits.length, 0), "kit") : "Choose items to install",
+          locks.length && known ? plural(count, "item") : "",
+          versions.join(", "),
+          T.hostRelations(HOSTS, loc.hosts, id),
+        ].filter(Boolean).join(" · ");
+        c.subtitle.textContent = c.subtitle.title = details;
+        c.pending.hidden = !staged(store, loc, id);
+        c.pending.textContent = c.pending.hidden ? "" : `${changeInfo(store, loc, id).n} staged`;
+        c.button.title = [c.h.label, c.text.textContent, details, c.pending.textContent].filter(Boolean).join(" · ");
       }
+      const h = hostOf(store.host);
+      title.textContent = title.title = h.label + " items";
+      const issue = diagnostics(h);
+      body.replaceChildren(...(issue ? [issue] : []), ...paintBody(h));
+      paintFoot({ h, summary, actions });
       V.restoreFocus(grid, focused);
     }
 
     paintCards();
-    return { node: el("div", { class: "agents" }, grid), paintCards };
+    return { node: grid, paintCards };
   }
 
   function render(container, key) {
@@ -974,20 +1076,22 @@
     const rows = {};
     const agents = agentCards(loc, store, key, rows);
 
-    const checkBtn = el("button", { class: "btn", type: "button", text: "Check", on: { click: () => runCheck(key) } });
-    const updateBtn = el("button", { class: "btn primary", type: "button", text: "Update…", on: { click: () => openPlan("update", key) } });
+    const checkBtn = el("button", { class: "btn", type: "button", title: "Check all hosts for changes", on: { click: () => runCheck(key) } }, icon("refresh"), el("span", { text: "Check" }));
+    const updateBtn = el("button", { class: "btn", type: "button", text: "Review Updates…", title: "Update saved items across all installed hosts", on: { click: () => openPlan("update", key) } });
     const moreBtn = el("button", { class: "btn", type: "button" }, el("span", { text: "More" }), icon("chevron"));
     zak.attachMenu(moreBtn, () => [
-      { label: "Install…", onSelect: () => openPlan("install", key), disabled: loc.legacy },
+      ...(HOSTS.some(h => staged(store, loc, h.id)) ? [{ label: "Update Saved Items…", disabled: !HOSTS.some(h => installedHost(loc, h.id)), onSelect: () => openPlan("update", key) }] : []),
+      { label: "Install…", onSelect: () => openPlan("install", key), disabled: loc.legacy || !jobsFor("install", loc, store).jobs.length },
       ...HOSTS.map((h) => ({ label: `Update ${h.label}…`, disabled: !installedHost(loc, h.id), onSelect: () => openPlan("update", key, h.id) })),
-      { label: "Uninstall…", onSelect: () => openPlan("uninstall", key), danger: true },
+      { label: "Uninstall…", disabled: !HOSTS.some(h => installedHost(loc, h.id)), onSelect: () => openPlan("uninstall", key), danger: true },
       ...(loc.path != null ? [{ separator: true }, { label: "Remove from List…", onSelect: () => removeProject(loc) }] : []),
     ]);
 
     const toolbar = el(
       "div",
       { class: "toolbar", "data-tauri-drag-region": true },
-      el("div", { class: "titles", "data-tauri-drag-region": true }, el("h1", { text: nameOf(loc) }), el("p", { class: "sub mono", text: lockDirs(loc), title: loc.path || "" })),
+      el("div", { class: "titles", "data-tauri-drag-region": true }, el("h1", { class: "location-title", title: nameOf(loc) }, el("span", { class: "location-name", text: nameOf(loc) }), el("span", { class: "scope-label", text: loc.path == null ? "Global" : "Project" })),
+        el("p", { class: "sub mono", text: loc.path || lockDirs(loc), title: lockDirs(loc) })),
       el("div", { class: "actions" }, checkBtn, el("div", { class: "menu-wrap" }, moreBtn), updateBtn)
     );
 
@@ -995,9 +1099,13 @@
     const results = el("div", { class: "results", "aria-live": "polite" });
     const inventory = el("div", { class: "results", "aria-live": "polite" });
     const bodyEl = el("div", { class: "page-body install-page" });
-    if (loc.error) bodyEl.append(zak.banner("error", `Could not read a lock file: ${loc.error}`));
-    if (loc.legacy) bodyEl.append(zak.banner("error", LEGACY_TEXT));
-    bodyEl.append(results, inventory, el("p", { class: "help", text: HELP }), agents.node, notes);
+    const messages = el("div", { class: "install-notices" });
+    if (loc.error) messages.append(el("details", { class: "diagnostics location-error" },
+      el("summary", { text: "Some lock files could not be read. Installed counts may be incomplete." }),
+      el("p", { class: "mono", text: loc.error })));
+    if (loc.legacy) messages.append(zak.banner("error", LEGACY_TEXT));
+    messages.append(results, inventory, notes);
+    bodyEl.append(messages, agents.node);
     container.append(toolbar, bodyEl);
 
     view = { key, root: container, rows, checkBtn, updateBtn, moreBtn, notes, results, inventory, paintCards: agents.paintCards };
@@ -1028,11 +1136,13 @@
   zak.pages.installs = {
     render,
     locationDot,
-    // Items follow the lock files again after every refresh. The next page open reads the inventory.
+    // Mounted pages read fresh inventory on open. Preserve all other scopes’ draft indicators.
     onRefresh() {
-      for (const s of stores.values()) {
-        s.inv = null;
-        s.hs = null;
+      for (const key of stores.keys()) {
+        if (!findLoc(key)) {
+          stores.delete(key);
+          checkedOnce.delete(key);
+        }
       }
     },
   };

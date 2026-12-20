@@ -69,19 +69,19 @@ impl Runner {
     /// `{agents, models, efforts, path, config, hash, error?}`; `hash` is null when the file is missing and
     /// `error` is set when the file is unusable.
     pub fn state(&self) -> Result<Value, String> {
-        self.call("state", None)
+        self.call("state", Some(&json!({"apiVersion": 2})))
     }
 
-    /// `{chains}`: per agent `{effort, chain: [{model, ok, reasons?}]}` or `{error}`.
-    pub fn preview(&self, rows: &Value) -> Result<Value, String> {
-        self.call("preview", Some(&json!({ "rows": rows })))
+    /// Forwards the v2 preview envelope and preserves its status.
+    pub fn preview(&self, request: &Value) -> Result<ApiReply, String> {
+        into_reply("z-delegate settings preview", self.call("preview", Some(request))?)
     }
 
-    /// 200 saved, 409 stale, 422 `{errors}`; the caller surfaces the reply as is.
-    pub fn save(&self, edits: &Value, base_hash: Option<&str>) -> Result<ApiReply, String> {
-        let body = self.call("save", Some(&json!({ "edits": edits, "baseHash": base_hash })))?;
-        into_reply("z-delegate settings save", body)
+    /// Forwards the v2 save envelope and preserves its status.
+    pub fn save(&self, request: &Value) -> Result<ApiReply, String> {
+        into_reply("z-delegate settings save", self.call("save", Some(request))?)
     }
+
 }
 
 /// Splits the script's `status` field off its JSON reply.

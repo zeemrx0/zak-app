@@ -127,6 +127,74 @@
       });
   }
 
+  // Labels come from the host catalog, links from actual locks. Keep unknown IDs readable
+  // when an older app inspects a lock written by a newer version.
+  function hostRelations(hosts, locks, id) {
+    const labels = names => [...new Set(names)].map(name => hosts.find(h => h.id === name)?.label || name).join(", ");
+    const leaders = (locks[id] || []).map(lock => lock.follows).filter(Boolean);
+    const followers = Object.keys(locks).filter(other => locks[other].some(lock => lock.follows === id));
+    return [
+      leaders.length ? `Follows ${labels(leaders)}` : "",
+      followers.length ? `Followed by ${labels(followers)}` : "",
+    ].filter(Boolean).join(" · ");
+  }
+
+  function hostIndex(index, key, count, columns) {
+    const last = count - 1;
+    switch (key) {
+      case "ArrowRight": return Math.min(index + 1, last);
+      case "ArrowLeft": return Math.max(0, index - 1);
+      case "ArrowDown": return index + columns <= last ? index + columns : index;
+      case "ArrowUp": return index >= columns ? index - columns : index;
+      case "Home": return 0;
+      case "End": return last;
+      default: return null;
+    }
+  }
+
+  // A filtered branch selects only visible descendants. Keep the original keys for expansion and focus.
+  function filterTree(tree, query, filter, checked, before) {
+    const term = query.trim().toLowerCase();
+    if (!term && filter === "all") return tree;
+    const prune = (nodes, childKey, children) => nodes.flatMap(node => {
+      const visible = children(node);
+      if (!visible.length) return [];
+      const ids = visible.flatMap(child => child.ids || [child.id]);
+      return [{ ...node, [childKey]: visible, ids }];
+    });
+    return prune(tree, "kits", source => prune(source.kits, "kinds", kit =>
+      prune(kit.kinds, "items", kind => kind.items.filter(item => {
+        if (filter === "selected" && !checked.has(item.id)) return false;
+        if (filter === "changed" && checked.has(item.id) === before.has(item.id)) return false;
+        return [source.source, kit.name, kind.name, item.label, item.rawId].some(value => value.toLowerCase().includes(term));
+      }))
+    ));
+  }
+
+  function sourceIssues(entries) {
+    const byMessage = new Map();
+    for (const [source, message] of entries) {
+      if (!message) continue;
+      if (!byMessage.has(message)) byMessage.set(message, new Set());
+      byMessage.get(message).add(source);
+    }
+    return [...byMessage].map(([message, names]) => ({ message, names: [...names] }));
+  }
+
+  // Without a user toggle, honor mixed per-source locks. After a partial run keep the
+  // explicit direction until every readable source reaches it, or the user reverts.
+  function linkTarget(original, intent, other, available) {
+    if (intent == null) return original;
+    return intent && available ? other : null;
+  }
+
+  function linkState(sources, intent, other, available) {
+    const orig = Object.values(sources).some(st => st.origLink);
+    const pending = intent != null && Object.entries(sources).some(([name, st]) =>
+      st.error || linkTarget(st.origLink, intent, other, available(name)) !== st.origLink);
+    return { orig, on: pending ? intent : orig, intent: pending ? intent : null };
+  }
+
   // The link flags of one apply. `items` are the sorted IDs that go with them when they must. A link to an installed
   // host sends the flag alone, so the kit copies the source lock and a kit-only source leaves no lock-only drift.
   // A host with no install needs the items, because a first install cannot run without kits or items. An unlink
@@ -161,5 +229,5 @@
     };
   }
 
-  return { jobRequest, linkFlags, closure, requiredBy, nodeState, toggleNode, itemDelta, followSummary, buildTree, buildSourceTree, itemKey, splitKey, sameSet };
+  return { hostRelations, hostIndex, linkTarget, linkState, filterTree, sourceIssues, jobRequest, linkFlags, closure, requiredBy, nodeState, toggleNode, itemDelta, followSummary, buildTree, buildSourceTree, itemKey, splitKey, sameSet };
 });

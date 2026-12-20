@@ -3,6 +3,7 @@
 pub mod cli_install;
 pub mod installs;
 pub mod kit;
+mod profile_menu;
 pub mod settings;
 pub mod templates;
 pub mod tools;
@@ -95,41 +96,52 @@ async fn models_state() -> Result<Value, String> {
 }
 
 #[tauri::command]
-async fn models_preview(rows: Value) -> Result<Value, String> {
-    blocking(move || Runner::discover()?.preview(&rows)).await
+async fn models_preview(request: Value) -> Result<settings::ApiReply, String> {
+    blocking(move || Runner::discover()?.preview(&request)).await
 }
 
 /// Passes 200, 409, 422 and any other status through as `{ status, body }`.
 #[tauri::command]
-async fn models_save(edits: Value, base_hash: Option<String>) -> Result<settings::ApiReply, String> {
-    blocking(move || Runner::discover()?.save(&edits, base_hash.as_deref())).await
+async fn models_save(app: AppHandle, request: Value) -> Result<settings::ApiReply, String> {
+    let reply = blocking(move || Runner::discover()?.save(&request)).await?;
+    if reply.status == 200 {
+        profile_menu::refresh(app);
+    }
+    Ok(reply)
 }
 
 /// `templates list` output as is: `{dir, templates}`.
 #[tauri::command]
-async fn templates_list() -> Result<Value, String> {
-    blocking(|| templates::Runner::discover()?.list()).await
+async fn templates_list(app: AppHandle) -> Result<Value, String> {
+    blocking(move || templates::Runner::discover(&app)?.list()).await
 }
 
 #[tauri::command]
-async fn templates_get(name: String) -> Result<Value, String> {
-    blocking(move || templates::Runner::discover()?.get(&name)).await
+async fn templates_get(app: AppHandle, name: String) -> Result<Value, String> {
+    blocking(move || templates::Runner::discover(&app)?.get(&name)).await
 }
 
 /// Passes 200, 409 and 422 through as `{ status, body }`.
 #[tauri::command]
-async fn templates_save(name: String, content: String, base_hash: Option<String>) -> Result<settings::ApiReply, String> {
-    blocking(move || templates::Runner::discover()?.save(&name, &content, base_hash.as_deref())).await
+async fn templates_save(app: AppHandle, name: String, content: String, base_hash: Option<String>) -> Result<settings::ApiReply, String> {
+    blocking(move || templates::Runner::discover(&app)?.save(&name, &content, base_hash.as_deref())).await
 }
 
 #[tauri::command]
-async fn templates_reset(name: String, base_hash: Option<String>) -> Result<settings::ApiReply, String> {
-    blocking(move || templates::Runner::discover()?.reset(&name, base_hash.as_deref())).await
+async fn templates_reset(app: AppHandle, name: String, base_hash: Option<String>) -> Result<settings::ApiReply, String> {
+    blocking(move || templates::Runner::discover(&app)?.reset(&name, base_hash.as_deref())).await
 }
 
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| Ok(profile_menu::setup(app.handle())?))
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             kit_run,
             kit_inventory,
@@ -150,6 +162,14 @@ pub fn run() {
             templates_save,
             templates_reset
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running the zAgentKit app");
+        .build(tauri::generate_context!())
+        .expect("error while building the zAgentKit app")
+        .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                profile_menu::open(app);
+            }
+            #[cfg(not(target_os = "macos"))]
+            let _ = (app, event);
+        });
 }

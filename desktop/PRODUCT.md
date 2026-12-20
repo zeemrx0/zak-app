@@ -6,13 +6,13 @@
 
 web
 
-The UI is static HTML, CSS and JavaScript inside a Tauri 2 webview on macOS. It should feel like a native macOS
-utility, but it is built with web components, not native controls.
+The main window uses static HTML, CSS and JavaScript inside a Tauri 2 webview on macOS. A native macOS menu
+bar item switches the saved agent profile while the main window is closed.
 
 ## Stack
 
 Tauri 2 (Rust backend) with a static `ui/` folder and no frontend build step. The backend calls the installed `zak`
-CLI and the installed `z-delegate` helper; it does not port kit logic or the config validator.
+CLI and `z-delegate` helper. A bundled Node.js helper supports Git templates without the Unity skill.
 
 ## Users
 
@@ -25,8 +25,9 @@ One window to see and change the state of the zak agent kit on this machine:
 
 1. Kit health and updates: installed version, items and drift for each host (`claude`, `codex`), global and per
    project, with a preview before any change.
-2. Agent models: edit `~/.zak/agents.json` (model chain, effort, inherit) for every known agent.
-3. Templates: edit the `z-unity-setup` git and layout templates the kit writes into projects.
+2. Agent models: manage profiles, groups and per-agent model chains in `~/.zak/agents.json`.
+3. Templates: edit Git ignore, Local exclude, LFS attributes and Merge attributes. The installed
+   `z-unity-setup` helper also provides Folder layout and Fork settings.
 4. Kit Sources: manage local kit folders. Each kit folder is one source; add several at once.
 5. Project installs: install, check, update or remove the kit in chosen project folders.
 
@@ -37,8 +38,9 @@ without seeing the planned operations first.
 
 ## Positioning
 
-It is a front end for the same commands the maintainer already trusts. Every change runs `zak ... --json` or the
-`z-delegate` save endpoint, so the app shows exactly what the CLI would do and adds no second source of truth.
+It is a front end for the same commands the maintainer already trusts. Kit changes go through `zak` and model
+changes go through `z-delegate`. Templates uses the installed Unity helper when present. Both template helpers
+share the same override directory and stale-file checks.
 
 ## Operating Context
 
@@ -62,5 +64,5 @@ It is a front end for the same commands the maintainer already trusts. Every cha
 
 1. Show state before actions: the installed truth (lock file) is the default for every form.
 2. Preview, then commit: every write shows its planned operations first.
-3. One source of truth: the CLI and the kit's validator decide; the app only presents.
+3. Use the CLI and installed helpers for their respective operations. Keep Git overrides compatible with Unity.
 4. Quiet by default: no alerts unless something is out of sync, missing or failed.
