@@ -613,9 +613,13 @@ if (typeof zak !== "undefined") (function () {
     mutate(row);
     M.invalidEdit = null;
     Object.assign(M, modelDraft.append(M, { op: "editAliases", profile: M.profile, edits: { [name]: isEmpty(row) ? null : resolved(M.rows, name) } }));
+    const tableScroll = ui.table.parentElement;
+    const scrollTop = tableScroll.scrollTop;
     paintBody();
     paintInspector(focusKey);
     paintToolbar();
+    // Rebuilding the table rows can reset the scroll position in WebKit.
+    tableScroll.scrollTop = scrollTop;
     schedulePreview();
   }
   function move(name, i, d) {
