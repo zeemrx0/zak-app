@@ -135,7 +135,12 @@ async fn templates_reset(app: AppHandle, name: String, base_hash: Option<String>
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
-        .setup(|app| Ok(profile_menu::setup(app.handle())?))
+        .setup(|app| {
+            #[cfg(target_os = "macos")]
+            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+
+            Ok(profile_menu::setup(app.handle())?)
+        })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
@@ -168,6 +173,8 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {
                 profile_menu::open(app);
+                // Launch Services can restore the Dock icon when it reopens the app.
+                let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             }
             #[cfg(not(target_os = "macos"))]
             let _ = (app, event);
