@@ -132,3 +132,23 @@ test('profile summary distinguishes saved, effective, and pending choices', () =
   assert.equal(draft.profileSummary(state, 'Next'), 'Active · Saved   /   Effective · Override   /   After save · Next');
   assert.equal(draft.profileSummary({ ...state, effectiveProfile: 'Saved' }, 'Saved'), 'Active · Saved');
 });
+
+test('an ancestor chain replaces the own one, and the own chain is used only when no ancestor has a model', () => {
+  const row = (ids, inherit = '') => ({ model: ids.map(id => ({ id })), inherit, active: '' });
+  const rows = { root: row(['x/root']), mid: row(['x/mid'], 'root'), leaf: row(['x/leaf'], 'mid'), bare: row([]), own: row(['x/own'], 'bare'), loop: row(['x/loop'], 'loop') };
+  const from = name => draft.effectiveChain(rows, name).modelFrom;
+  assert.deepEqual(['leaf', 'mid', 'root', 'own', 'loop', 'bare'].map(from), ['root', 'root', 'root', 'own', 'loop', null]);
+  assert.equal(draft.effectiveChain(rows, 'leaf').model, rows.root.model);
+});
+
+test('a group chain skips inheriting members', () => {
+  const rows = { Alpha: { inherit: '' }, Beta: { inherit: 'Alpha' } };
+  assert.deepEqual(draft.chainTakers(['alpha', 'beta', 'unknown'], rows), ['alpha', 'unknown']);
+});
+
+test('the inherit note names the source and only claims what is true', () => {
+  assert.match(draft.inheritNote('a', true, 'base', 'x/m'), /inherited from base: x\/m\. This agent's own saved chain is kept but not used\./);
+  assert.doesNotMatch(draft.inheritNote('a', false, 'base', 'x/m'), /kept but not used/);
+  assert.match(draft.inheritNote('a', true, 'a', 'x/m'), /own saved chain is used: x\/m/);
+  assert.match(draft.inheritNote('a', false, null, ''), /no model is set/);
+});

@@ -56,8 +56,10 @@ paths and agents configuration.
   set active on save or replace a model across that profile. Search by agent, inherited agent or model ID.
   Filter by group, Set or Unset.
   The inspector edits the selected agent’s model chain, effort, active model, inheritance and group. Copy and
-  paste chains between agents. Use **Groups…** to manage shared groups, or a group’s menu to change the
-  chain for all members, including hidden ones. Groups have no effect on resolution.
+  paste chains between agents. An agent with **Inherit** set uses the inherited chain. Its own saved chain is
+  kept, and you can edit it after you set Inherit to **None**. Use **Groups…** to manage shared groups, or a
+  group’s menu to change the chain for all members that do not inherit, including hidden ones. Groups have no
+  effect on resolution.
   **Review N Changes…** opens a before-and-after comparison across profiles, including changes to profiles
   and groups. Only Save writes these changes. Update the delegation kit to use the v2 editor.
 

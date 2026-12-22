@@ -28,6 +28,27 @@ const modelDraft = {
   append(draft, op) { return { ...draft, ops: [...draft.ops, op], revision: draft.revision + 1 }; },
   revert(draft) { return { ...draft, ops: [], revision: draft.revision + 1 }; },
   dirty(draft) { return draft.ops.length > 0; },
+  // The chain comes from the farthest agent on the inherit walk that has a model, so an ancestor replaces the own chain.
+  effectiveChain(rows, name) {
+    const seen = new Set();
+    let model = null, modelFrom = null;
+    for (let cur = name; cur && !seen.has(cur) && rows[cur]; cur = rows[cur].inherit) {
+      seen.add(cur);
+      if (rows[cur].model.length) { model = rows[cur].model; modelFrom = cur; }
+    }
+    return { model, modelFrom };
+  },
+  inheritNote(name, hasOwn, from, chain) {
+    const edit = "Set Inherit to None to edit the chain.";
+    if (!from) return `No inherited agent has a model, so no model is set. ${edit}`;
+    if (from === name) return `No inherited agent has a model, so this agent's own saved chain is used: ${chain}. ${edit}`;
+    return `Uses the chain inherited from ${from}: ${chain}.${hasOwn ? " This agent's own saved chain is kept but not used." : ""} ${edit}`;
+  },
+  // Group members that a group chain writes to: those without inherit. Agent names match case-insensitively.
+  chainTakers(members, rows) {
+    const inheriting = new Set(Object.keys(rows).filter(n => rows[n].inherit).map(n => n.toLowerCase()));
+    return members.filter(n => !inheriting.has(n.toLowerCase()));
+  },
   groupRows(names, groups, rows, query, filter, groupFilter, searchTerms = {}) {
     const membership = Object.fromEntries(Object.entries(groups.membership || {}).map(([n, id]) => [n.toLowerCase(), id]));
     return groups.items.filter(g => !groupFilter || g.id === groupFilter).map(g => {

@@ -282,12 +282,16 @@ New profiles start from a chosen copy.
 - Start the inspector with the selected agent’s name and source. Identify an agent outside the current
   filter. Group Copy and Paste with the chain and give each model its own numbered row, grip, effort
   selector and remove button. Follow with active model, inheritance, group and Clear Settings.
+- While **Inherit** is set, replace the chain editor with a note that names the inherited chain and its source
+  agent. Say when the agent’s own saved chain is kept but unused. Disable Copy and Paste chain. A group chain
+  skips inheriting members, and its sheet names them.
 - The model picker groups provider results, keeps the selected model visible and accepts custom IDs
   when adding a model. **Inherit** uses the same searchable picker, grouped by the draft’s agent groups.
   Search by agent or group name. Exclude the agent being edited and use **None** to clear inheritance.
   Keep picker and menu bounds inside the window.
 - Keep unsaved profile, group and alias operations in the draft. The helper validates and previews them.
-  Bulk previews identify the affected profile and agents. Review shows before-and-after values and the
+  Bulk previews identify the affected profile and agents. Review shows before-and-after values, with a
+  separate line for an edit to an unused saved chain, and the
   net count of changes. Preserve the draft if validation fails or the file changes on disk.
 
 ## Kit Sources and Templates

@@ -72,17 +72,7 @@ if (typeof zak !== "undefined") (function () {
 
   const changedNames = () => M.names.filter((n) => !same(M.rows[n], M.orig[n]));
 
-  // The nearest row on the inherit chain that has its own model chain.
-  function effective(name) {
-    const seen = new Set();
-    let cur = name;
-    while (cur && !seen.has(cur) && M.rows[cur]) {
-      seen.add(cur);
-      if (M.rows[cur].model.length) return { model: M.rows[cur].model, modelFrom: cur };
-      cur = M.rows[cur].inherit;
-    }
-    return { model: null, modelFrom: null };
-  }
+  const effective = (name) => modelDraft.effectiveChain(M.rows, name);
 
   function sourceText(name) {
     const labels = [...new Set((M.sources[name] || ["config"]).map((s) => SOURCE_LABELS[s] || s))];
@@ -275,25 +265,23 @@ if (typeof zak !== "undefined") (function () {
   // The cell lists the effective chain in order. An entry is marked bad only when the preview says no host can run it.
   function modelCell(name) {
     const r = M.rows[name];
-    const eff = r.model.length ? null : effective(name);
-    const list = r.model.length ? r.model : eff && eff.model;
-    if (!list || !list.length) return el("span", { class: "muted small", text: "Not set" });
-    const owner = eff ? eff.modelFrom : name;
+    const { model: list, modelFrom } = effective(name);
+    if (!list) return el("span", { class: "muted small", text: "Not set" });
     const preview = M.chains[name];
     const verdicts = new Map(((preview && preview.chain) || []).map((x) => [x.model, x]));
     const wrap = el("div", { class: "model-chain mono" });
-    if (eff) {
+    if (modelFrom !== name) {
       wrap.classList.add("muted");
-      wrap.title = `Inherited from ${eff.modelFrom}`;
+      wrap.title = `Inherited from ${modelFrom}`;
     }
     list.forEach((e, i) => {
       const v = verdicts.get(e.id);
       const bad = !!v && !v.ok;
-      const text = `${e.id} · ${effort(M.rows, owner, e)}`;
+      const text = `${e.id} · ${effort(M.rows, name, e)}`;
       const line = el("div", { class: "chain-line" + (bad ? " bad" : ""), title: bad ? `${text}\n${(v.reasons || []).join("\n")}` : text },
         list.length > 1 ? el("span", { class: "chain-index", text: String(i + 1) }) : null,
         el("span", { class: "chain-model", text: e.id }),
-        el("span", { class: "model-effort", text: effort(M.rows, owner, e) }));
+        el("span", { class: "model-effort", text: effort(M.rows, name, e) }));
       if (e.id === r.active) line.append(el("span", { class: "active-badge", text: "active", title: "Active model: the router starts here" }));
       wrap.append(line);
     });
@@ -335,8 +323,8 @@ if (typeof zak !== "undefined") (function () {
     const current = Object.entries(M.candidate.groups.membership).find(([n]) => n.toLowerCase() === name.toLowerCase())?.[1];
     return [ ...M.candidate.groups.items.map(g => ({ label: `Move to ${g.name}`, checked: g.id === current, onSelect: () => stage({ op: "moveAgent", agent: name, groupId: g.id }) })),
       { separator: true },
-      { label: "Copy Chain", onSelect: () => { copiedChain = M.rows[name].model.map(m => ({ ...m })); paintInspector(); } },
-      { label: "Paste Chain", disabled: modelToolbar.menuRules(null, null, 0, copiedChain, 0).pasteDisabled, onSelect: () => edit(name, row => { row.model = copiedChain.map(m => ({ ...m })); }, "pick") },
+      { label: "Copy Chain", disabled: !!M.rows[name].inherit, onSelect: () => { copiedChain = M.rows[name].model.map(m => ({ ...m })); paintInspector(); } },
+      { label: "Paste Chain", disabled: !!M.rows[name].inherit || modelToolbar.menuRules(null, null, 0, copiedChain, 0).pasteDisabled, onSelect: () => edit(name, row => { row.model = copiedChain.map(m => ({ ...m })); }, "pick") },
       { label: "Clear Settings", disabled: isEmpty(M.rows[name]), onSelect: () => edit(name, row => Object.assign(row, emptyRow()), "pick") },
     ];
   }
@@ -372,8 +360,12 @@ if (typeof zak !== "undefined") (function () {
       const disclosure = el("button", { type: "button", class: "models-sort models-group-disclosure", id: modelDraft.focusId(group.id), "aria-expanded": String(!M.collapsed[group.id]), on: { click: () => { M.collapsed = modelDraft.toggle(M.collapsed, group.id); paintBody(); document.getElementById(modelDraft.focusId(group.id))?.focus(); } } }, icon("chevron"), el("span", { text: `${group.name} · ${modelToolbar.groupCount(group.visible.length, members.length)}` }));
       const action = el("button", { type: "button", class: "icon-btn models-group-action", title: "Group actions", "aria-label": `Actions for ${group.name}` }, icon("ellipsis"));
       const groupWrap = el("span", { class: "menu-wrap" }, action);
+      const chainItem = () => {
+        const takers = modelDraft.chainTakers(members, M.rows).length;
+        return { label: `Set Chain for ${takers === members.length ? "All " + takers : `${takers} of ${members.length}`}…`, disabled: modelToolbar.menuRules(null, null, 0, null, takers).groupChainDisabled, onSelect: () => groupChain(group, members) };
+      };
       zak.attachMenu(action, () => [
-        { label: `Set Chain for All ${members.length}…`, disabled: modelToolbar.menuRules(null, null, 0, null, members.length).groupChainDisabled, onSelect: () => groupChain(group, members) },
+        chainItem(),
         { label: "Rename Group…", onSelect: () => manageGroups("rename", group) },
         { label: "Delete Group…", danger: true, disabled: M.candidate.groups.items.length < 2, onSelect: () => manageGroups("delete", group) },
         { separator: true }, { label: "Collapse Others", onSelect: () => { for (const g of M.candidate.groups.items) M.collapsed[g.id] = g.id !== group.id; paintBody(); } },
@@ -523,25 +515,28 @@ if (typeof zak !== "undefined") (function () {
       }
     });
     const customRow = el("div", { class: "inline", hidden: true }, free, el("button", { class: "btn", type: "button", text: "Add", on: { click: addFree } }));
-    box.append(
-      el("div", { class: "inspector-section" }, el("h3", { text: "Model chain" }), chainActions),
-      r.model.length ? chain : el("p", { class: "muted small", text: eff.model ? `No model set. Inherits ${eff.model.map((e) => `${e.id} · ${effort(M.rows, eff.modelFrom, e)}`).join(", ")} from ${eff.modelFrom}.` : "No model set." }),
-      pick,
-      customRow,
-      err
-    );
+    box.append(el("div", { class: "inspector-section" }, el("h3", { text: "Model chain" }), chainActions));
+    if (r.inherit) {
+      const text = (eff.model || []).map((e) => `${e.id} · ${effort(M.rows, name, e)}`).join(", ");
+      box.append(el("p", { class: "muted small", text: modelDraft.inheritNote(name, !!r.model.length, eff.modelFrom, text) }));
+    } else box.append(r.model.length ? chain : el("p", { class: "muted small", text: "No model set." }), pick, customRow, err);
 
     // active model
-    const chainIds = (r.model.length ? r.model : eff.model || []).map((e) => e.id);
-    const activeIds = r.active && !chainIds.includes(r.active) ? [...chainIds, r.active] : chainIds;
+    const chainIds = (eff.model || []).map((e) => e.id);
+    // A pin left over from a replaced own chain is ignored by the router, so it shows as Automatic.
+    const pin = r.model.length && eff.modelFrom !== name && !chainIds.includes(r.active) ? "" : r.active;
+    const activeIds = pin && !chainIds.includes(pin) ? [...chainIds, pin] : chainIds;
     const activeSel = el("select", { class: "field", id: "ins-active", "data-key": "active" }, el("option", { value: "", text: "Automatic (first usable)" }), ...activeIds.map((x) => el("option", { value: x, text: x })));
-    activeSel.value = r.active;
+    activeSel.value = pin;
     activeSel.addEventListener("change", () => edit(name, row => (row.active = activeSel.value), "active"));
     box.append(el("h3", {}, el("label", { for: "ins-active", text: "Active model" })), activeSel);
 
     // inherit
     const inhSel = picker.inheritPicker(M.names, M.candidate.groups, name, r.inherit,
-      value => edit(name, row => (row.inherit = value), "inherit"));
+      value => edit(name, row => {
+        row.inherit = value;
+        if (!effective(name).model?.some((e) => e.id === row.active)) row.active = "";
+      }, "inherit"));
     inhSel.id = "ins-inherit";
     box.append(el("h3", {}, el("label", { for: "ins-inherit", text: "Inherit" })), inhSel);
 
@@ -761,7 +756,10 @@ if (typeof zak !== "undefined") (function () {
   function groupChain(group, members) {
     if (M.previewRevision !== M.revision) { showError("Wait for the current preview."); return; }
     const model = [];
+    const takers = modelDraft.chainTakers(members, M.rows);
+    const skipped = members.filter((n) => !takers.includes(n));
     const content = el("div", { class: "plan" }, el("p", { text: `${members.length} members, including members hidden by filters.` }));
+    if (skipped.length) content.append(el("p", { text: `Skipped because they inherit: ${skipped.join(", ")}.` }));
     const list = el("div"); content.append(list);
     function draw() {
       list.replaceChildren();
@@ -896,7 +894,7 @@ if (typeof zak !== "undefined") (function () {
     for (const profile of review.profiles) {
       content.append(el("h3", { text: profile.name }));
       for (const alias of profile.aliases) {
-        const lines = ["model", "inherit", "active"].filter(key => alias.before[key] !== alias.after[key]).map(key => diffLine(key, alias.before[key], alias.after[key], false));
+        const lines = ["model", "saved", "inherit", "active"].filter(key => alias.before[key] !== alias.after[key]).map(key => diffLine(key === "saved" ? "saved chain (unused)" : key, alias.before[key], alias.after[key], false));
         content.append(el("section", { class: "plan-host" }, el("h3", { text: alias.agent }), el("ul", { class: "diff" }, ...lines)));
       }
     }
