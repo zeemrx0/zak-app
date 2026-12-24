@@ -54,8 +54,7 @@ regular files of the resource folders (no symbolic links, dot-folders,
 from a sha256 of that content. `zak kit source list --json` reports
 `version: null`. A folder whose `kits/` folder holds kit folders is not a source:
 `add` refuses it and lists them. A source name can be registered only once.
-Installs made by an earlier zak keep working without a reinstall. The kit layout
-is documented in the [z-agent-kit README](../../z-agent-kit/README.md).
+Installs made by an earlier zak keep working without a reinstall.
 
 Use `zak kit source list [--json]`, `zak kit source add [<path>...]` and
 `zak kit source relocate <name> [<path>]` and `zak kit source remove <name>` to manage registered sources. Relocation requires a kit folder with the same name and keeps installed kits. `add` accepts several
@@ -121,9 +120,9 @@ records the content of each new file. If the run stops, a retry finishes it and 
 uninstall removes those files, unless you changed them. A kit whose record would pass
 16 MiB is refused before any file changes.
 
-An update that is refused, or that fails before it writes a file, leaves the earlier
-record in place. Correct the kit, or move the file that is in the way, then run `update`
-again.
+An update or a repeated install that is refused, or that fails before it writes a file,
+leaves the earlier record in place. Correct the kit, or move the file that is in the
+way, then run `update` again.
 
 ### Inventory
 

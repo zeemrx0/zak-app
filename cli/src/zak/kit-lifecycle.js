@@ -213,7 +213,7 @@ async function kitLifecycle(operation, args, env = process.env, dependencies = {
                 operation === 'install' && !ok && !pin && !wrote && !fs.existsSync(pending.descriptor.lockPath))
               return deps.removePin(descriptor, env);
             // A refused run changed nothing, so the earlier record stays as it was, and a corrected kit can update.
-            if (pin && (oversized || operation === 'update' && pin.state === 'installed' && !ok && !wrote && !committed)) return deps.writePin(pin, env);
+            if (pin && (oversized || operation !== 'uninstall' && pin.state === 'installed' && !ok && !wrote && !committed)) return deps.writePin(pin, env);
             const record = { ...pending, state: ok ? 'installed' : operation === 'uninstall' ? 'cleanup-required' : 'pending' };
             if (committed) {
               record.owned = committed;

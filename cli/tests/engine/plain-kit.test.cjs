@@ -782,6 +782,27 @@ test("an update that is refused before it writes leaves the earlier receipt, so 
   assertNothingLeft(s, "project", { "mine.md": "mine\n" });
 });
 
+test("a repeated install that is refused before it writes leaves the earlier receipt", (t) => {
+  const s = sandbox(t);
+  const dir = s.kit("plain-kit", { "rules/style.md": "# Style\n" });
+  s.add(dir);
+  const run = (operation) => s.zak(operation, s.project, "--target", "codex", "--json");
+  ok(run("install"));
+  const [{ pin }] = pins(s), mine = path.join(s.project, ".codex/z-rules/mine.md");
+  put(mine, "mine\n");
+  put(path.join(dir, "rules/mine.md"), "# Mine\n");
+  const before = s.installed("project"), again = run("install");
+  assert.equal(again.code, 1, again.output);
+  assert.match(again.output, /"reason": "unowned"/);
+  assert.deepEqual(s.installed("project"), before);
+  assert.deepEqual(pins(s).map(entry => entry.pin), [pin]);
+  fs.rmSync(path.join(dir, "rules/mine.md"));
+  put(path.join(dir, "rules/style.md"), "# Style two\n");
+  ok(run("update"));
+  assert.equal(fs.readFileSync(path.join(s.project, ".codex/z-rules/style.md"), "utf8"), "# Style two");
+  assert.equal(fs.readFileSync(mine, "utf8"), "mine\n");
+});
+
 test("an update whose first write lands before it fails keeps its pending receipt", (t) => {
   const s = sandbox(t);
   const dir = s.kit("plain-kit", { "rules/style.md": "# Style\n" });

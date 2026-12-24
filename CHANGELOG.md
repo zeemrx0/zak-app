@@ -5,6 +5,9 @@ All notable changes to zak-app are documented here.
 ## [Unreleased]
 
 - Change a registered kit source folder without removing its installed kits.
+- Install any folder that holds skills, rules or agents folders. A kit needs no `package.json`, script or name prefix. zak now ships the install engine and never runs code from a kit. Installs made by an earlier zak keep working.
+- Load a rule without frontmatter as always on. A rule without a description uses its first heading, else its file name. A `skill://` or `rule://` link that the kit does not hold becomes the item name with a note.
+- Keep the earlier receipt when an update or a repeated install is refused, or fails, before it writes a file. A corrected kit can then update.
 
 ## [0.6.0] - 2026-11-30
 
