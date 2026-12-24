@@ -39,22 +39,23 @@ A source is one local kit folder. It has no descriptor file: the folder name is 
 kit id, the kit name and the source name, and must match `^[a-z][a-z0-9-]*$`. zak
 searches the folder recursively for resource folders and checks their content: `skills`
 holds a child folder with a `SKILL.md` file, `rules` holds a `.md` file, and `agents`
-holds a `.md` file with a `name:` field in its leading `---` block. A same-named folder
+holds a `.md` file with a `name:` field in its leading `---` block. A `README.md` in
+`rules` or `agents` is not content. A same-named folder
 that fails its check is searched further, so `agents/agents` is found and a `README.md`
-in the `agents/` container does not hide the folders below it. Dot-folders,
+in the `agents/` container does not hide the folders below it. A folder with content of
+its own outside such subfolders is that kind, not a container. Dot-folders,
 `node_modules` and `evals` are skipped, and a folder that cannot be read is an error. A
 folder without a resource folder is not a kit, and two resource folders of one kind are
-an error. The installer's `files` list must ship each kit folder whole; z-agent-kit
-uses `kits/*/**` less `evals`, `node_modules` and dot-folders, and zak's staging copy
-honors those `!` patterns. The folder sits
-directly in the `kits/` folder of its installer, whose `package.json` declares
-`kitControlProtocol: 2` and `kitSelectionProtocol: 2`. A kit has no version or
-description. zak packs the installer from a staging copy with npm pack, so the
-installer needs no `version`, and tags each packed snapshot `local-<12 hex>` from a
-sha256 of its content. `zak kit source list --json` reports `version: null`. The
-repository root is not a source: `add` refuses it and lists its kit folders. A source
-name can be registered only once. The source contract and
-kit layout are documented in the [z-agent-kit README](../../z-agent-kit/README.md).
+an error. A search of more than 20,000 directory entries is also an error. zak
+ships its own kit engine, so a kit folder holds content only and needs no
+`package.json` or script. A kit has no version or description. zak snapshots the
+regular files of the resource folders (no symbolic links, dot-folders,
+`node_modules`, `evals` or `.DS_Store`) and tags each snapshot `local-<12 hex>`
+from a sha256 of that content. `zak kit source list --json` reports
+`version: null`. A folder whose `kits/` folder holds kit folders is not a source:
+`add` refuses it and lists them. A source name can be registered only once.
+Installs made by an earlier zak keep working without a reinstall. The kit layout
+is documented in the [z-agent-kit README](../../z-agent-kit/README.md).
 
 Use `zak kit source list [--json]`, `zak kit source add [<path>...]` and
 `zak kit source relocate <name> [<path>]` and `zak kit source remove <name>` to manage registered sources. Relocation requires a kit folder with the same name and keeps installed kits. `add` accepts several
@@ -76,6 +77,53 @@ the selection to another host. `--no-follow` removes that link.
 Append `--global` (or `-g`) for user-level guidance. Otherwise, commands apply
 to the current project or a supplied project path. Do not combine `--global`
 with a project path. Add `--dry-run` to preview changes.
+
+### Item names and content
+
+An item is a skill folder, a rule file, an agent file, or a subfolder of `rules` or
+`agents`. Item names match `[A-Za-z0-9_][A-Za-z0-9._-]*`, and so does every `.md`
+path under a `rules` subfolder. No prefix is needed. Two names that differ only by
+letter case are refused. These files are not installed: files in `skills` that are
+outside a skill folder, non-Markdown files directly in `rules` or `agents`, dot files
+under `rules` or `agents`, and agent files without a `name:`.
+
+A rule's frontmatter decides how it loads:
+
+| Frontmatter | Claude | Codex hook text |
+|---|---|---|
+| None, or without `alwaysApply`, `globs` or `paths` | Always on | Always apply |
+| `alwaysApply: true` | Always on | Always apply |
+| `globs` list or string | Scoped by `paths` | Apply before the described task |
+| `paths` | Kept as written | Apply before the task, names the paths |
+| `alwaysApply` not `true`, no `globs` or `paths` | Always on | Apply before the described task |
+
+Lists can be written as `- item` lines or as `[a, "b"]`. Lists in brackets, quoted text
+and plain text can go on over several lines. `globs` can also be one string, which is
+read as a comma-separated list. A comma inside braces, as in `**/*.{ts,tsx}`, does not
+split it. YAML comments are ignored: a `#` after a space, outside quotes. A byte order
+mark or blank lines before the frontmatter are ignored too, and left out of the file that
+Claude gets. A rule with a frontmatter line that cannot be read
+is always on. A rule without a description uses its first
+heading, else its file name. A `skill://x` or `rule://x`
+link that the kit does not hold becomes `x (only available when its kit is installed)`.
+The Codex hook holds one description and pointer per rule, and accepts about 9,000
+bytes across all sources of one scope.
+Over that size the install is refused: select fewer rules with `--select`.
+
+zak keeps a private record of the paths it installed, beside the lock. It updates and
+removes a file only when both list it, so a replaced lock cannot claim your files. A
+file of yours at a path that a kit or a lock wants is a conflict. `update` and
+`uninstall` override your edits to files the source owns, but take any other file only
+when you type `--force`.
+
+The record lists the paths of the last completed run. Before a run writes, it also
+records the content of each new file. If the run stops, a retry finishes it and an
+uninstall removes those files, unless you changed them. A kit whose record would pass
+16 MiB is refused before any file changes.
+
+An update that is refused, or that fails before it writes a file, leaves the earlier
+record in place. Correct the kit, or move the file that is in the way, then run `update`
+again.
 
 ### Inventory
 

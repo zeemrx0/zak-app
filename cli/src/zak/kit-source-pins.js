@@ -4,7 +4,8 @@ const { hash } = require('./cli-safety');
 const { acquire } = require('./cli-lock');
 const { validateSource } = require('../release/release-download');
 const { STABLE, BETA } = require('../release/release-metadata');
-const { LEGACY_LOCK_NAMES } = require('./kit-target-locator');
+const { LEGACY_LOCK_NAMES } = require('../kit-engine/shared/target-contract');
+const { isSafeKey } = require('../kit-engine/core/install-lock');
 const { NAME, LOCAL_CHANNEL, LOCAL_TAG, localTag } = require('./kit-local-source');
 const { privateDirectory, readPrivate, writePrivate } = require('./kit-private-state');
 function validateDescriptor(value) {
@@ -32,8 +33,10 @@ function validateSnapshot(value) {
     if (rel.includes('\\') || rel.includes('\0') || rel.split('/').some(part => !part || part === '.' || part === '..') ||
         !/^[a-f0-9]{64}$/.test(digest)) throw new Error('unsafe pinned kit inventory');
   }
-  if (!value.files['package.json'] || !value.files['scripts/ship-kit.cjs'] ||
-      !value.files['src/installer/cli/kit-control.js']) throw new Error('incompatible pinned kit protocol');
+  // A snapshot holds kit files only, or, for older pins, a whole packed installer with its package.json.
+  const rels = Object.keys(value.files);
+  if (value.files['package.json'] ? !value.files['scripts/ship-kit.cjs'] || !value.files['src/installer/cli/kit-control.js']
+    : !rels.length || rels.some(rel => !rel.startsWith('kits/'))) throw new Error('incompatible pinned kit protocol');
 }
 function validatePin(value, descriptor) {
   if (!value || value.schema !== 1 || !['pending', 'installed', 'cleanup-required'].includes(value.state) ||
@@ -44,6 +47,13 @@ function validatePin(value, descriptor) {
       path.basename(value.descriptor.lockPath) !== `zak-lock-${value.source.name}.json`)
     throw new Error('invalid installed source identity');
   validateSnapshot(value.snapshot);
+  // The lock paths zak installed. Receipts written before this field have none.
+  if (value.owned !== undefined && !(Array.isArray(value.owned) && value.owned.every(isSafeKey)))
+    throw new Error('invalid installed source receipt');
+  // Hashes of writes whose lock was never committed.
+  if (value.intended !== undefined && !(value.intended && typeof value.intended === 'object' && !Array.isArray(value.intended) &&
+      Object.entries(value.intended).every(([rel, digest]) => isSafeKey(rel) && /^sha256:[a-f0-9]{64}$/.test(digest))))
+    throw new Error('invalid installed source receipt');
   const { tag, id } = value.snapshot;
   if (value.source.channel === LOCAL_CHANNEL ? tag !== localTag(id)
     : !tag.startsWith('v') || !(value.source.channel === 'stable' ? STABLE : BETA).test(tag.slice(1)))

@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { writePrivate } = require('../../src/zak/kit-private-state');
-const { resolveTarget } = require('../../src/zak/kit-target-locator');
+const { resolveTarget } = require('../../src/kit-engine/shared/target-contract');
 const { localTag } = require('../../src/zak/kit-local-source');
 const { pinKey, stateRoot, readPin, writePin, removePin, legacyPin, pinsOfSource, lockSources } = require('../../src/zak/kit-source-pins');
 function fixture(t) {
@@ -97,4 +97,13 @@ test('pins written while local kits had versions stay readable with their channe
   assert.deepEqual(readPin(f.descriptor, f.env), legacy);
   for (const pin of [{ ...legacy, source: { ...legacy.source, channel: 'beta' } },
     { ...legacy, snapshot: { ...legacy.snapshot, tag: localTag('a'.repeat(64)) } }]) assert.throws(() => writePin(pin, f.env), /channel mismatch/);
+});
+test('a pin of a kit folder names no repository and holds kit files only', t => {
+  const f = fixture(t), { repository, ...source } = f.pin.source;
+  const pin = { ...f.pin, source, snapshot: { ...f.pin.snapshot, files: { 'kits/fixture-kit/rules/z-a.md': 'b'.repeat(64) } } };
+  writePin(pin, f.env);
+  assert.deepEqual(readPin(f.descriptor, f.env), pin);
+  for (const files of [{}, { ...pin.snapshot.files, 'scripts/run.cjs': 'c'.repeat(64) }])
+    assert.throws(() => writePin({ ...pin, snapshot: { ...pin.snapshot, files } }, f.env), /incompatible pinned kit protocol/);
+  assert.throws(() => writePin({ ...pin, source: { ...source, channel: 'stable' } }, f.env), /invalid installed source identity/);
 });

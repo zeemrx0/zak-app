@@ -1,0 +1,66 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const fs = require('node:fs');
+const os = require('node:os');
+const { computePayload, availableKits } = require('../../src/kit-engine/core/install-payload');
+const { resourceInventory, closeResources, normalizeResources, reconcileResources } = require('../../src/kit-engine/shared/resource-selection');
+const { buildHostLock, readHostLock, serialize } = require('../../src/kit-engine/hosts/shared/host-install-lock');
+const { hostTarget } = require('../../src/kit-engine/hosts/shared/host-targets');
+const KIT = path.join(__dirname, 'fixtures/kits');
+test('Resource inventory groups entire skills and independent rule/agent files', () => {
+  const source = computePayload(KIT, availableKits(KIT));
+  const inventory = resourceInventory(source);
+  assert.ok(inventory.some(item => item.category === 'rules'));
+  assert.ok(inventory.some(item => item.category === 'agents'));
+  const id = 'unity/skills/z-unity-replicate-reference';
+  const skill = inventory.find(item => item.id === id);
+  assert.ok(skill.files.includes('skills/z-unity-replicate-reference/references/parity-capture.md'));
+  const payload = computePayload(KIT, ['unity'], [id]);
+  assert.equal(payload['AGENTS.md'], undefined);
+  assert.ok(payload['skills/z-unity-replicate-reference/SKILL.md']);
+  assert.ok(payload['skills/z-unity-replicate-reference/references/parity-capture.md']);
+  assert.equal(payload['agents/z-game-designer.md'], undefined);
+  assert.equal(payload['skills/z-unity-odin/SKILL.md'], undefined);
+});
+test('Required helper references close transitively, but optional kits stay independent', () => {
+  const inventory = resourceInventory(computePayload(KIT, availableKits(KIT)));
+  const selected = closeResources(['unity/skills/z-unity-asset-conventions'], inventory);
+  assert.ok(selected.includes('unity/skills/z-unity-setup'));
+  assert.ok(selected.every(id => id.startsWith('unity/')));
+  const luna = computePayload(KIT, ['luna'], ['luna/rules/z-luna.md']);
+  assert.ok(luna['skills/z-luna-conventions/SKILL.md']);
+  assert.equal(luna['skills/z-unity-odin/SKILL.md'], undefined);
+});
+test('Saved selections keep only items the inventory still offers', () => {
+  const inventory = resourceInventory(computePayload(KIT, availableKits(KIT)));
+  const setup = 'unity/skills/z-unity-setup', mcp = 'unity/skills/z-unity-mcp-setup';
+  assert.deepEqual(closeResources([setup], inventory), [setup], 'setup does not install unrelated guidance');
+  const retired = 'unity/skills/z-unity-folder-setup';
+  assert.throws(() => closeResources([retired], inventory), /unknown resource/);
+  assert.deepEqual(reconcileResources([retired, setup, mcp], inventory), [mcp, setup]);
+  assert.deepEqual(reconcileResources([retired], inventory), []);
+  assert.deepEqual(reconcileResources([setup], []), []);
+});
+test('Cycles are safe and unknown or unsafe selections are rejected', () => {
+  const a = 'general/skills/z-alpha', b = 'general/rules/z-beta.md';
+  assert.deepEqual(closeResources([a], [{ id: a, requires: [b] }, { id: b, requires: [a] }]), [b, a].sort());
+  assert.throws(() => normalizeResources(['general/skills/../../evil']));
+  assert.throws(() => computePayload(KIT, ['general'], ['general/skills/z-missing']), /unknown resource/);
+});
+test('host locks serialize resource selection stably and validate it on read', t => {
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'z-resource-lock-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const id = 'general/skills/z-ste';
+  const target = hostTarget('claude');
+  const file = path.join(root, target.lock);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const value = buildHostLock(target, 'test', ['general'], {}, null, null, [id, id]);
+  const bytes = serialize(value);
+  fs.writeFileSync(file, bytes);
+  assert.deepEqual(readHostLock(root, target).prior.selectedResources, [id]);
+  assert.deepEqual(serialize(readHostLock(root, target).prior), bytes);
+  value.selectedResources = ['../evil'];
+  fs.writeFileSync(file, JSON.stringify(value));
+  assert.throws(() => readHostLock(root, target));
+});

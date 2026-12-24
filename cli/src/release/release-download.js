@@ -21,13 +21,16 @@ async function request(url) {
   return Buffer.concat(chunks);
 }
 function validateSource(source, env = process.env) {
-  validateGithubRepository(source.repository);
   if (source.transport === 'local' || source.distribution === 'local') {
-    // Local sources use the local channel. Pins written while local kits had versions keep stable or beta.
-    if (source.transport !== 'local' || source.distribution !== 'local' || !['local', 'stable', 'beta'].includes(source.channel) ||
+    // A local source uses the local channel and names no repository. Older pins name the repository of the kit's
+    // installer, and keep stable or beta when the kit had a version then.
+    if (source.repository !== undefined) validateGithubRepository(source.repository);
+    const channels = source.repository === undefined ? ['local'] : ['local', 'stable', 'beta'];
+    if (source.transport !== 'local' || source.distribution !== 'local' || !channels.includes(source.channel) ||
         typeof source.path !== 'string' || !path.isAbsolute(source.path)) throw new Error('invalid local kit source');
     return;
   }
+  validateGithubRepository(source.repository);
   if (!['stable', 'beta'].includes(source.channel) || !['curl', 'gh'].includes(source.transport))
     throw new Error('unsupported release channel or transport');
   if (source.transport === 'gh' && (env.ZAK_RELEASE_API_URL || env.ZAK_RELEASE_BASE_URL))

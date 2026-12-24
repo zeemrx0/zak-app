@@ -2,6 +2,7 @@ import { checkboxList } from './ui/checkbox-list.js';
 import { text, isCancel } from '@clack/prompts';
 import { outro, HOST_LABELS } from './ui/terminal-ui.mjs';
 export { finishSession as finishKitSession, reportMessage } from './ui/terminal-ui.mjs';
+export { beginSession, selectKits, selectResources, renderResults } from '../kit-engine/ui/installer-ui.jsx';
 export async function promptKitPath({ initialValue, validate, input = process.stdin, output = process.stdout }) {
   const value = await text({ message: 'Path to a local kit source folder', initialValue, placeholder: './kit-source', validate, input, output });
   if (isCancel(value)) { outro('Source selection cancelled; nothing changed.', { output }); return null; }

@@ -16,7 +16,7 @@
   },
   "scripts": {
     "pretest": "node scripts/build/build-update-picker.cjs",
-    "test": "node --test tests/release/*.test.cjs",
+    "test": "node --test tests/release/*.test.cjs tests/engine/*.test.cjs",
     "build": "node scripts/build/build-release.cjs"
   },
   "files": [

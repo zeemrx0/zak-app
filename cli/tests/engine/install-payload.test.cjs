@@ -1,0 +1,16 @@
+const test=require("node:test");
+const assert=require("node:assert/strict");
+const fs=require("fs");
+const path=require("path");
+const os=require("os");
+const crypto=require("crypto");
+const payload=require("../../src/kit-engine/core/install-payload");
+const {hashBytes}=require("../../src/kit-engine/core/install-lock");
+const KIT=path.join(__dirname,"fixtures/kits");
+test("available kits include general and Unity",()=>assert.deepEqual(payload.availableKits(KIT),["delegation","game-dev","general","luna","supercent","unity"]));
+test("general files are explicitly selected and tagged",()=>{const p=payload.computePayload(KIT,["general"]);assert.equal(p["AGENTS.md"],undefined);assert.equal(p["rules/z-decision-and-delegation.md"].kit,"general");assert.equal(p["skills/z-codebase-memory/SKILL.md"].kit,"general");});
+test("empty kit selection has no payload",()=>{const p=payload.computePayload(KIT);assert.deepEqual(Object.keys(p),[]);});
+test("kit payload preserves non-Markdown bytes and kit tags",()=>{const rel="skills/z-luna-build-check/scripts/luna-build-settings.cjs";const p=payload.kitFiles(KIT,"luna");const bytes=fs.readFileSync(path.join(KIT,"luna/agents",rel));assert.equal(p[rel].hash,"sha256:"+crypto.createHash("sha256").update(bytes).digest("hex"));assert.equal(p[rel].kit,"luna");});
+test("kit overlay destinations are install-relative",()=>{const p=payload.kitFiles(KIT,"supercent");assert.equal(p["rules/z-supercent.md"].kit,"supercent");});
+test("colliding selected kits fail",()=>{const root=fs.mkdtempSync(path.join(os.tmpdir(),"z-payload-"));try{for(const kit of ["a","b"]){fs.mkdirSync(path.join(root,kit,"agents/rules"),{recursive:true});}fs.writeFileSync(path.join(root,"a/agents/rules/clash.md"),"a");fs.writeFileSync(path.join(root,"b/agents/rules/clash.md"),"b");assert.throws(()=>payload.computePayload(root,["a","b"]),/collision/);}finally{fs.rmSync(root,{recursive:true,force:true});}});
+test("hashBytes uses raw bytes",()=>{const b=Buffer.from("hi");assert.equal(hashBytes(b),"sha256:"+crypto.createHash("sha256").update(b).digest("hex"));});

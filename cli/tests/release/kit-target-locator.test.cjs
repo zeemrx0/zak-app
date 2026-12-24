@@ -3,26 +3,12 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const locator = require('../../src/zak/kit-target-locator');
-const { syncTargetLocator } = require('../../scripts/build/sync-target-locator.cjs');
+const locator = require('../../src/kit-engine/shared/target-contract');
 function fixture(t) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zak-target-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   return root;
 }
-test('authoritative cross-check is explicit, not a standalone checkout dependency',
-  { skip: !process.env.ZAK_TARGET_CONTRACT_SOURCE }, t => {
-    const source = process.env.ZAK_TARGET_CONTRACT_SOURCE;
-    syncTargetLocator({ source, check: true });
-    const authoritative = require(source), root = fixture(t);
-    for (const host of ['codex', 'claude']) for (const scope of ['project', 'global']) {
-      for (const env of [{ HOME: root }, { HOME: root, CLAUDE_CONFIG_DIR: path.join(root, 'claude-override') },
-        { HOME: root, CODEX_HOME: path.join(root, 'codex-override') }]) {
-        const options = { host, scope, project: root, env, source: 'z-agent-kit' };
-        assert.deepEqual(locator.resolveTarget(options), authoritative.resolveTarget(options));
-      }
-    }
-  });
 test('all hosts use expected project/global paths including Codex split roots', t => {
   const root = fixture(t), env = { HOME: root };
   const globalRoots = { codex: '.codex', claude: '.claude' };

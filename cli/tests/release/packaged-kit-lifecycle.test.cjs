@@ -11,25 +11,19 @@ const ROOT = path.resolve(__dirname, '../..');
 const REPOSITORY = 'fixture-owner/kit-8173';
 const TOKEN = 'fixture-account-token-8173';
 const NO_SOURCE = 'add a kit source: zak kit source add <path>';
-// A fake kit repository with the kit folders `kits` (default: one, `name`). Its installer writes one lock for the
-// --source-name zak passes.
+// A kit repository with the kit folders `kits` (default: one, `name`). Returns the folder of `name`.
 function fakeKit(dir, name, kits = [name]) {
-  writeKit(dir, { name: `${name}-repo`, kits, repository: `https://github.com/${REPOSITORY}.git` });
-  fs.copyFileSync(path.join(ROOT, 'src/zak/kit-target-locator.js'), path.join(dir, 'target-locator.js'));
-  fs.writeFileSync(path.join(dir, 'scripts/ship-kit.cjs'), `
-const fs=require('node:fs'),a=process.argv.slice(2);
-if(process.env.GH_TOKEN||process.env.GITHUB_TOKEN)process.exit(7);
-const host=a[a.indexOf('--target')+1];
-const project=a.find((arg,i)=>!arg.startsWith('-')&&!a[i-1]?.startsWith('--'));
-const descriptor=require('../target-locator').resolveTarget({host,scope:'project',project,source:a[a.indexOf('--source-name')+1]});
-process.on('message',m=>{if(m.sequence===1){
-const readonly=a.includes('--check')||a.includes('--dry-run'),keep=process.env.FIXTURE_KEEP==='1',fail=process.env.FIXTURE_FAIL;
-if(!readonly){if(a.includes('--uninstall')){if(!keep)fs.rmSync(descriptor.lockPath,{force:true});}
-else if(fail!=='before-lock'){fs.mkdirSync(descriptor.controlRoot,{recursive:true});fs.writeFileSync(descriptor.lockPath,'owned');}}
-process.send({schema:1,kind:'result',sequence:2,descriptor,exitCode:fail?1:0,complete:!keep&&!fail});
-}else process.disconnect();});process.send({schema:1,kind:'prepare',sequence:1,descriptor});`);
+  writeKit(dir, { kits });
   return kitDir(dir, name);
 }
+// Records `rel` in the lock of another source. The kit then never writes or removes that file.
+function claim(project, rel) {
+  const file = path.join(project, '.claude/zak-lock-other-kit.json');
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ lockVersion: 3, source: 'other-kit', files: { [rel]: {} } }));
+  return () => fs.rmSync(file);
+}
+const SKILL = '.claude/skills/z-alpha-kit/SKILL.md';
 function fixture(t) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zak-kit-packaged-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -72,22 +66,22 @@ test('packaged local lifecycle pins the local source and preserves read-only sta
     assert.equal(result.code, 0, result.output); noLeaks(result);
     assert.deepEqual(fs.readFileSync(receipt), before); assert.deepEqual(fs.readFileSync(lock), lockBefore);
   }
-  const partial = await f.command('uninstall', [], { FIXTURE_KEEP: '1' });
-  assert.equal(partial.code, 2); noLeaks(partial); assert.equal(JSON.parse(fs.readFileSync(receipt)).state, 'cleanup-required');
+  const release = claim(f.project, SKILL);
+  const partial = await f.command('uninstall');
+  assert.equal(partial.code, 2, partial.output); noLeaks(partial); assert.equal(JSON.parse(fs.readFileSync(receipt)).state, 'cleanup-required');
+  assert.ok(fs.existsSync(path.join(f.project, SKILL)));
+  release();
   const complete = await f.command('uninstall');
   assert.equal(complete.code, 0); noLeaks(complete); assert.equal(receipts(f).length, 0);
   assert.equal(fs.existsSync(lock), false);
 });
-test('a failed first install leaves no record when no lock was written, and keeps a resumable one otherwise', { timeout: 120000 }, async t => {
+test('a failed first install that wrote no lock leaves no record', { timeout: 120000 }, async t => {
   const f = fixture(t);
   assert.equal((await f.zak('source', 'add', f.kit)).code, 0);
-  const failed = await f.command('install', [], { FIXTURE_FAIL: 'before-lock' });
-  assert.notEqual(failed.code, 0); assert.equal(receipts(f).length, 0);
-  const partial = await f.command('install', [], { FIXTURE_FAIL: 'after-lock' });
-  assert.notEqual(partial.code, 0); assert.equal(JSON.parse(fs.readFileSync(path.join(f.state, receipts(f)[0]))).state, 'pending');
-  assert.equal((await f.command('uninstall')).code, 0); assert.equal(receipts(f).length, 0);
-  const again = await f.command('install', [], { FIXTURE_FAIL: 'before-lock' });
-  assert.notEqual(again.code, 0);
+  claim(f.project, SKILL);
+  const failed = await f.command('install');
+  assert.notEqual(failed.code, 0, failed.output); noLeaks(failed); assert.equal(receipts(f).length, 0);
+  assert.equal(fs.existsSync(path.join(f.project, SKILL)), false);
   assert.equal((await f.zak('source', 'remove', 'alpha-kit')).code, 0);
 });
 test('packaged dry-run and removed flags cannot create pins or touch the target', { timeout: 90000 }, async t => {
@@ -128,7 +122,7 @@ test('two sources share one host with their own pins and locks, and uninstalling
 });
 // Names in `dir`, so a test can count cache entries and generations.
 const entries = dir => fs.existsSync(dir) ? fs.readdirSync(dir) : [];
-test('kit sources of one installer share one cache entry that outlives uninstalling one of them', { timeout: 120000 }, async t => {
+test('each kit source has its own cache entry, and uninstalling one keeps the other usable', { timeout: 120000 }, async t => {
   const f = fixture(t);
   fakeKit(path.join(f.root, 'shared'), 'one-kit', ['one-kit', 'two-kit']);
   const folders = ['one-kit', 'two-kit'].map(name => kitDir(path.join(f.root, 'shared'), name));
@@ -137,15 +131,14 @@ test('kit sources of one installer share one cache entry that outlives uninstall
     const result = await f.command('install', ['--source', name]); assert.equal(result.code, 0, result.output);
   }
   const keys = entries(f.cache);
-  assert.equal(keys.length, 1, 'one cache entry per installer root');
-  const channel = path.join(f.cache, keys[0], 'local');
-  const generations = () => entries(channel).filter(name => /^[a-f0-9]{64}$/.test(name));
-  assert.equal(generations().length, 1, 'one packed copy for both sources');
+  assert.equal(keys.length, 2, 'one cache entry per kit folder');
+  const generations = () => keys.map(key => entries(path.join(f.cache, key, 'local')).filter(name => /^[a-f0-9]{64}$/.test(name)).length);
+  assert.deepEqual(generations(), [1, 1]);
   const pins = receipts(f).map(name => JSON.parse(fs.readFileSync(path.join(f.state, name))));
   assert.deepEqual(pins.map(pin => pin.source.name).sort(), ['one-kit', 'two-kit']);
-  assert.equal(new Set(pins.map(pin => pin.snapshot.id)).size, 1);
+  for (const pin of pins) assert.deepEqual(Object.keys(pin.snapshot.files), [`kits/${pin.source.name}/agents/skills/z-${pin.source.name}/SKILL.md`]);
   assert.equal((await f.command('uninstall', ['--source', 'one-kit'])).code, 0);
-  assert.deepEqual(entries(f.cache), keys); assert.equal(generations().length, 1);
+  assert.deepEqual(entries(f.cache), keys); assert.deepEqual(generations(), [1, 1]);
   assert.equal((await f.command('check', ['--source', 'two-kit'])).code, 0);
   assert.equal((await f.command('uninstall', ['--source', 'two-kit'])).code, 0);
 });
@@ -167,14 +160,10 @@ test('a former single-source setting or tier-based lock stops the lifecycle with
   }
   assert.equal(receipts(f).length, 0);
 });
-// Item selection and host links against the real sibling kit. Set ZAK_TARGET_KIT_SOURCE to a kit repository root
-// whose package.json declares kitSelectionProtocol 2; its kits/general and kits/unity folders are the sources.
-const REAL_KIT = process.env.ZAK_TARGET_KIT_SOURCE;
-const realFolder = id => path.join(REAL_KIT, 'kits', id);
-function realKitSupportsSelection() {
-  try { return JSON.parse(fs.readFileSync(path.join(REAL_KIT, 'package.json'), 'utf8')).kitSelectionProtocol === 2; } catch { return false; }
-}
-test('packaged item selection, host link and follower update against the real kit', { skip: !REAL_KIT || !realKitSupportsSelection(), timeout: 300000 }, async t => {
+// Item selection, host links and kit folders against the fixture kit repository.
+const KIT_REPOSITORY = path.join(ROOT, 'tests/engine/fixtures');
+const realFolder = id => path.join(KIT_REPOSITORY, 'kits', id);
+test('packaged item selection, host link and follower update', { timeout: 300000 }, async t => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zak-kit-selection-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const home = path.join(root, 'home'), project = path.join(root, 'project');
@@ -185,7 +174,7 @@ test('packaged item selection, host link and follower update against the real ki
   const environment = { ...process.env, HOME: home };
   for (const key of ['XDG_DATA_HOME', 'ZAK_ROOT', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'GH_TOKEN', 'GITHUB_TOKEN']) delete environment[key];
   const zak = (...args) => runZak(cli, ['kit', ...args], environment, project);
-  const { resolveTarget } = require('../../src/zak/kit-target-locator');
+  const { resolveTarget } = require('../../src/kit-engine/shared/target-contract');
   const lock = host => JSON.parse(fs.readFileSync(resolveTarget({ host, scope: 'project', project, env: environment, source: 'general' }).lockPath, 'utf8'));
   // Each host prints one pretty-printed JSON object; split the stream at the top-level closing braces.
   const reports = output => {
@@ -229,9 +218,9 @@ test('packaged item selection, host link and follower update against the real ki
   assert.equal(lock('codex').follows, undefined);
   assert.match(broken.output, /no longer follows claude/);
 });
-test('real kit folders are added together, the repository root is refused, and each installs its own kit', { skip: !REAL_KIT, timeout: 300000 }, async t => {
+test('kit folders are added together, the repository root is refused, and each installs its own kit', { timeout: 300000 }, async t => {
   const f = fixture(t);
-  const added = await f.zak('source', 'add', realFolder('general'), realFolder('unity'), REAL_KIT);
+  const added = await f.zak('source', 'add', realFolder('general'), realFolder('unity'), KIT_REPOSITORY);
   assert.equal(added.code, 1, added.output);
   assert.match(added.output, /Kit source general added/); assert.match(added.output, /Kit source unity added/);
   assert.match(added.output, /is a kit repository; pick a kit folder: .*kits\/general.*kits\/unity/);
@@ -249,11 +238,8 @@ test('real kit folders are added together, the repository root is refused, and e
   assert.equal((await f.zak('uninstall', f.project, '--target', 'claude', '--source', 'general', '--json')).code, 0);
   assert.equal(receipts(f).length, 0);
 });
-test('a copy of the real installer packs and installs kit resources found at any depth', { skip: !REAL_KIT, timeout: 300000 }, async t => {
+test('the packaged CLI installs kit resources found at any depth', { timeout: 300000 }, async t => {
   const f = fixture(t), repo = path.join(f.root, 'any-depth');
-  for (const rel of ['package.json', 'scripts', 'src', 'dist', 'README.md', 'LICENSE', 'kits/AGENTS.md', 'kits/README.md'])
-    if (fs.existsSync(path.join(REAL_KIT, rel))) fs.cpSync(path.join(REAL_KIT, rel), path.join(repo, rel), { recursive: true });
-  fs.symlinkSync(path.join(REAL_KIT, 'node_modules'), path.join(repo, 'node_modules'));
   const write = (rel, text) => { fs.mkdirSync(path.dirname(path.join(repo, 'kits', rel)), { recursive: true }); fs.writeFileSync(path.join(repo, 'kits', rel), text); };
   const skill = name => `---\nname: ${name}\ndescription: "Fixture skill ${name}."\n---\n# ${name}\n`;
   write('foo/skills/z-foo-skill/SKILL.md', skill('z-foo-skill'));

@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { kitLifecycle, targetArgs } = require('../../src/zak/kit-lifecycle');
-const { resolveTarget } = require('../../src/zak/kit-target-locator');
+const { resolveTarget } = require('../../src/kit-engine/shared/target-contract');
 const NAME = 'fixture-kit';
 const source = { name: NAME, repository: 'fixture/public-kit', transport: 'local', channel: 'local', distribution: 'local', path: '/kit' };
 const snapshot = { id: 'a'.repeat(64), tag: 'local-aaaaaaaaaaaa', files: {} };
@@ -28,14 +28,14 @@ function fixture(t) {
     localSource() { events.push('local'); return localKit; },
     kitSnapshot() { events.push('download'); return handle; },
     pinnedSnapshot() { events.push('exact'); return handle; },
-    async runControlled(pkg, args, callbacks) {
-      events.push('prepare'); await callbacks.onPrepare(callbacks.descriptor);
-      events.push('mutate'); await callbacks.onResult({ exitCode: 0, complete: true, descriptor: callbacks.descriptor });
+    async runKitHost({ descriptor, onPrepare, onResult }) {
+      events.push('prepare'); await onPrepare(descriptor);
+      events.push('mutate'); await onResult({ exitCode: 0, complete: true, descriptor });
       return { code: 0 };
     },
   };
   function pin(overrides = {}) { pins.set(key(descriptor), { schema: 1, descriptor, source, snapshot,
-    state: 'installed', operation: 'install', ...overrides }); }
+    state: 'installed', operation: 'install', owned: [], ...overrides }); }
   function run(operation, args = [root, '--target', 'claude']) {
     return kitLifecycle(operation, args, env, deps);
   }
@@ -92,10 +92,10 @@ test('--source is required when more than one source is registered and must name
     assert.equal(await f.run(operation, [f.root, '--target', 'claude', '--source', NAME]), 0, operation);
   }
 });
-test('--source is consumed by zak and never forwarded to the kit', async t => {
+test('--source selects the kit that runs and is not forwarded as an argument', async t => {
   const f = fixture(t), calls = recordCalls(f);
   assert.equal(await f.run('install', [f.root, '--target', 'claude', '--source', NAME, '--kit', 'general']), 0);
-  assert.deepEqual(calls, [[f.root, '--kit', 'general', '--source-name', NAME, '--target', 'claude']]);
+  assert.deepEqual(calls, [[f.root, '--kit', 'general', '--target', 'claude']]);
   assert.throws(() => targetArgs(['--source']), /kit source name/);
   assert.throws(() => targetArgs(['--source', 'Bad_Name']), /kit source name/);
   assert.throws(() => targetArgs(['--source', 'a-kit', '--source', 'b-kit']), /only once/);
@@ -134,16 +134,7 @@ test('CLI-owned circular selection preserves apply flags in project and global s
       const f = fixture(t), calls = [];
       const descriptor = target('claude', global ? 'global' : 'project', f.root, f.env);
       f.pins.set(JSON.stringify(descriptor), { schema: 1, descriptor, source, snapshot, state: 'installed', operation: 'install' });
-      const normal = f.deps.runControlled;
-      f.deps.runControlled = async (pkg, args, callbacks) => {
-        calls.push({ args, mode: callbacks.mode || 'apply' });
-        if (callbacks.mode === 'select') {
-          assert.equal(f.events.includes('pending'), false);
-          assert.equal(f.events.includes('mutate'), false);
-          return { code: 0, targets: ['claude'] };
-        }
-        return normal(pkg, args, callbacks);
-      };
+      recordCalls(f, calls);
       f.deps.selectInstalledTargets = async (hosts, options = {}) => {
         assert.deepEqual(hosts, operation === 'update' ? ['claude'] : ['codex', 'claude']);
         assert.equal(options.operation || 'update', operation);
@@ -153,7 +144,7 @@ test('CLI-owned circular selection preserves apply flags in project and global s
       const args = [global ? '--global' : f.root, '--kit', 'general'];
       assert.equal(await f.run(operation, args), 0);
       assert.deepEqual(calls, [
-        { args: [...args, '--source-name', NAME, '--target', 'claude', ...(flag ? [flag, ...(['update', 'uninstall'].includes(operation) ? ['--force'] : [])] : [])], mode: 'apply' },
+        [...args, '--target', 'claude', ...(flag ? [flag, ...(['update', 'uninstall'].includes(operation) ? ['--force-owned'] : [])] : [])],
       ]);
     }
   }
@@ -199,7 +190,7 @@ test('missing pins and legacy targets stop before downloads', async t => {
   const f = fixture(t);
   await assert.rejects(f.run('check'), /no installed kits from source fixture-kit on claude/);
   fs.mkdirSync(f.descriptor.controlRoot);
-  fs.writeFileSync(path.join(f.descriptor.controlRoot, 'z-project.json'), '{}');
+  fs.writeFileSync(f.descriptor.lockPath, '{}');
   await assert.rejects(f.run('install'), /legacy/);
   assert.equal(f.events.includes('download'), false);
 });
@@ -225,47 +216,51 @@ test('reinstall accepts empty namespaced directory trees after successful uninst
     }
   }
 });
-test('legacy inspection rejects retained files and symlinks inside namespaced trees', async t => {
-  for (const kind of ['file', 'hidden-file', 'empty-link', 'dangling-link']) {
-    const f = fixture(t);
-    const dir = path.join(f.descriptor.skillsRoot, 'z-html-style', 'references');
-    fs.mkdirSync(dir, { recursive: true });
-    if (kind.endsWith('link')) {
-      const target = path.join(f.root, 'outside');
-      if (kind === 'empty-link') fs.mkdirSync(target);
-      fs.symlinkSync(target, path.join(dir, 'link'));
-    } else fs.writeFileSync(path.join(dir, kind === 'hidden-file' ? '.retained' : 'style.md'), '');
-    await assert.rejects(f.run('install'), /legacy/);
-    assert.equal(f.events.includes('download'), false);
+test('files without a lock, z-* or not, do not stop an install before the kit checks them', async t => {
+  const f = fixture(t);
+  for (const name of ['z-unowned', 'mine']) {
+    fs.mkdirSync(path.join(f.descriptor.skillsRoot, name), { recursive: true });
+    fs.writeFileSync(path.join(f.descriptor.skillsRoot, name, 'SKILL.md'), 'x');
   }
+  assert.equal(await f.run('install'), 0);
+  assert.ok(f.events.includes('mutate'));
 });
-test('legacy inspection fails closed on excessive depth and preserves lock evidence', async t => {
-  for (const kind of ['deep-tree', 'lock']) {
-    const f = fixture(t);
-    fs.mkdirSync(f.descriptor.controlRoot, { recursive: true });
-    if (kind === 'deep-tree') fs.mkdirSync(path.join(f.descriptor.skillsRoot, 'z-empty', ...Array(66).fill('nested')), { recursive: true });
-    else fs.writeFileSync(f.descriptor.lockPath, '{}');
-    await assert.rejects(f.run('install'), /legacy/);
-    assert.equal(f.events.includes('download'), false);
-  }
+test('a lock of this source without a receipt stops before downloads', async t => {
+  const f = fixture(t);
+  fs.mkdirSync(f.descriptor.controlRoot, { recursive: true });
+  fs.writeFileSync(f.descriptor.lockPath, '{}');
+  await assert.rejects(f.run('install'), /legacy/);
+  assert.equal(f.events.includes('download'), false);
 });
 test('interruption preserves pending exact generation for retry', async t => {
   const f = fixture(t);
-  const normal = f.deps.runControlled;
-  f.deps.runControlled = async (_pkg, _args, callbacks) => { await callbacks.onPrepare(callbacks.descriptor); throw Error('interrupted'); };
+  const normal = f.deps.runKitHost;
+  f.deps.runKitHost = async ({ descriptor, onPrepare }) => { await onPrepare(descriptor); throw Error('interrupted'); };
   assert.equal(await f.run('install'), 1);
   assert.equal([...f.pins.values()][0].state, 'pending');
-  f.deps.runControlled = normal;
+  f.deps.runKitHost = normal;
   assert.equal(await f.run('install'), 0); assert.ok(f.events.includes('exact'));
 });
+test('a failed first install keeps a resumable record only when its lock was written', async t => {
+  for (const locked of [false, true]) {
+    const f = fixture(t);
+    f.deps.runKitHost = async ({ descriptor, onPrepare, onResult }) => {
+      await onPrepare(descriptor);
+      if (locked) { fs.mkdirSync(descriptor.controlRoot, { recursive: true }); fs.writeFileSync(descriptor.lockPath, '{}'); }
+      await onResult({ descriptor, exitCode: 1, complete: false }); return { code: 1 };
+    };
+    assert.equal(await f.run('install'), 1);
+    assert.deepEqual([...f.pins.values()].map(pin => pin.state), locked ? ['pending'] : []);
+  }
+});
 test('partial uninstall retains cleanup state and a successful retry removes it', async t => {
-  const f = fixture(t); f.pin(); const normal = f.deps.runControlled;
-  f.deps.runControlled = async (_pkg, _args, callbacks) => {
-    await callbacks.onPrepare(callbacks.descriptor);
-    await callbacks.onResult({ descriptor: callbacks.descriptor, exitCode: 2, complete: false }); return { code: 2 };
+  const f = fixture(t); f.pin(); const normal = f.deps.runKitHost;
+  f.deps.runKitHost = async ({ descriptor, onPrepare, onResult }) => {
+    await onPrepare(descriptor);
+    await onResult({ descriptor, exitCode: 2, complete: false }); return { code: 2 };
   };
   assert.equal(await f.run('uninstall'), 2); assert.equal([...f.pins.values()][0].state, 'cleanup-required');
-  f.deps.runControlled = normal; assert.equal(await f.run('uninstall'), 0); assert.equal(f.pins.size, 0);
+  f.deps.runKitHost = normal; assert.equal(await f.run('uninstall'), 0); assert.equal(f.pins.size, 0);
 });
 function interactive(t) {
   for (const stream of [process.stdin, process.stdout]) {
@@ -293,14 +288,10 @@ test('automatic update lists only installed hosts within the requested scope', a
       assert.deepEqual(hosts, expected);
       return { code: 0, targets: hosts };
     };
-    const normal = f.deps.runControlled;
-    f.deps.runControlled = async (pkg, args, callbacks) => {
-      assert.notEqual(callbacks.mode, 'select'); calls.push(args);
-      return normal(pkg, args, callbacks);
-    };
+    recordCalls(f, calls);
     const args = [scope === 'global' ? '--global' : f.root, '--kit', 'general', '--force'];
     assert.equal(await f.run('update', args), 0);
-    assert.deepEqual(calls, expected.map(host => [...args, '--source-name', NAME, '--target', host, '--update']));
+    assert.deepEqual(calls, expected.map(host => [...args, '--target', host, '--update', '--force-owned']));
   }
 });
 test('empty update scope is a no-op without locking, prompting or fetching', async t => {
@@ -344,12 +335,17 @@ test('targets use their own pinned generations and preserve a successful target 
   const f = fixture(t); f.pin();
   const codex = target('codex', 'project', f.root, f.env);
   f.pins.set(JSON.stringify(codex), { schema: 1, descriptor: codex,
-    source, snapshot: { ...snapshot, id: 'b'.repeat(64) }, state: 'installed', operation: 'install' });
+    source, snapshot: { ...snapshot, id: 'b'.repeat(64) }, state: 'installed', operation: 'install', owned: [] });
   const generations = []; f.deps.pinnedSnapshot = pin => { generations.push(pin.snapshot.id); return { pkg: '/fixture', snapshot: pin.snapshot, cleanup() {} }; };
-  const normal = f.deps.runControlled;
-  f.deps.runControlled = (pkg, args, callbacks) => callbacks.descriptor.host === 'codex' ? Promise.reject(Error('failed')) : normal(pkg, args, callbacks);
+  const normal = f.deps.runKitHost;
+  f.deps.runKitHost = options => options.descriptor.host === 'codex' ? Promise.reject(Error('failed')) : normal(options);
   assert.equal(await f.run('uninstall', [f.root, '--target', 'claude,codex']), 1);
   assert.deepEqual(generations, ['a'.repeat(64), 'b'.repeat(64)]); assert.equal(f.pins.size, 1);
+  // A host that fails first does not stop the host after it.
+  f.pin(); generations.length = 0;
+  assert.equal(await f.run('uninstall', [f.root, '--target', 'codex,claude']), 1);
+  assert.deepEqual(generations, ['b'.repeat(64), 'a'.repeat(64)]);
+  assert.deepEqual([...f.pins.values()].map(pin => pin.descriptor.host), ['codex']);
 });
 test('removed OMP and Pi targets fail with a clear message and a supported-target list', () => {
   for (const [host, name, dir] of [['omp', 'OMP', '.omp/'], ['pi', 'Pi', '.pi/']]) {
@@ -367,21 +363,21 @@ test('removed targets stop before any lock, download, or prompt', async t => {
     assert.deepEqual(f.events, []);
   }
 });
-function selectionPackage(t, protocol) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'zak-selection-pkg-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify(protocol ? { kitSelectionProtocol: protocol } : {}));
-  return dir;
-}
 function follower(f, follows = 'claude') {
   seed(f, 'codex', 'project');
   const codex = target('codex', 'project', f.root, f.env);
   fs.mkdirSync(path.dirname(codex.lockPath), { recursive: true });
   fs.writeFileSync(codex.lockPath, JSON.stringify({ follows }));
 }
-function recordCalls(f) {
-  const calls = [], normal = f.deps.runControlled;
-  f.deps.runControlled = (pkg, args, callbacks) => { calls.push(args); return normal(pkg, args, callbacks); };
+// The arguments of every host run; each run serves the pinned kit of the source that zak chose.
+function recordCalls(f, calls = []) {
+  const normal = f.deps.runKitHost;
+  f.deps.runKitHost = options => {
+    assert.equal(options.source, NAME);
+    assert.equal(options.kitsRoot, path.join('/fixture', 'kits'));
+    calls.push(options.args);
+    return normal(options);
+  };
   return calls;
 }
 test('target parser reads item selection flags and validates them', () => {
@@ -399,65 +395,39 @@ test('target parser reads item selection flags and validates them', () => {
 });
 test('selection flags reach the kit unchanged before the target and operation flags', async t => {
   const f = fixture(t); f.pin();
-  f.deps.kitSnapshot = () => ({ pkg: selectionPackage(t, 2), snapshot, cleanup() {} });
   const calls = recordCalls(f);
   assert.equal(await f.run('update', [f.root, '--target', 'claude', '--select', 'a/skills/z-x,a/rules/z-y']), 0);
-  assert.deepEqual(calls, [[f.root, '--select', 'a/skills/z-x,a/rules/z-y', '--source-name', NAME, '--target', 'claude', '--update', '--force']]);
-});
-test('a kit without item selection is refused before any pin is written', async t => {
-  for (const flags of [['--select', 'a/skills/z-x'], ['--no-follow']]) {
-    for (const protocol of [undefined, 1]) {
-      const f = fixture(t); f.pin();
-      f.deps.kitSnapshot = () => ({ pkg: selectionPackage(t, protocol), snapshot, cleanup() { f.events.push('cleanup'); } });
-      const calls = recordCalls(f);
-      assert.equal(await f.run('update', [f.root, '--target', 'claude', ...flags]), 1);
-      assert.deepEqual(calls, []);
-      for (const event of ['pending', 'prepare', 'mutate']) assert.equal(f.events.includes(event), false);
-      assert.ok(f.events.includes('cleanup'));
-    }
-  }
+  assert.deepEqual(calls, [[f.root, '--select', 'a/skills/z-x,a/rules/z-y', '--target', 'claude', '--update', '--force-owned']]);
 });
 test('update on a source also updates a host that follows it, after the source', async t => {
   const f = fixture(t); f.pin(); follower(f);
-  f.deps.kitSnapshot = () => ({ pkg: selectionPackage(t, 2), snapshot, cleanup() {} });
   const calls = recordCalls(f);
   assert.equal(await f.run('update', [f.root, '--target', 'claude', '--select', 'a/skills/z-x', '--json']), 0);
   assert.deepEqual(calls, [
-    [f.root, '--select', 'a/skills/z-x', '--json', '--source-name', NAME, '--target', 'claude', '--update', '--force'],
-    [f.root, '--select', 'a/skills/z-x', '--json', '--follow', 'claude', '--source-name', NAME, '--target', 'codex', '--update', '--force']]);
+    [f.root, '--select', 'a/skills/z-x', '--json', '--target', 'claude', '--update', '--force-owned'],
+    [f.root, '--select', 'a/skills/z-x', '--json', '--follow', 'claude', '--target', 'codex', '--update', '--force-owned']]);
 });
 test('--no-follow on a source is not forwarded to the host that follows it', async t => {
   const f = fixture(t); f.pin(); follower(f);
-  f.deps.kitSnapshot = () => ({ pkg: selectionPackage(t, 2), snapshot, cleanup() {} });
   const calls = recordCalls(f);
   assert.equal(await f.run('update', [f.root, '--target', 'claude', '--no-follow', '--json']), 0);
   assert.deepEqual(calls, [
-    [f.root, '--no-follow', '--json', '--source-name', NAME, '--target', 'claude', '--update', '--force'],
-    [f.root, '--json', '--follow', 'claude', '--source-name', NAME, '--target', 'codex', '--update', '--force']]);
+    [f.root, '--no-follow', '--json', '--target', 'claude', '--update', '--force-owned'],
+    [f.root, '--json', '--follow', 'claude', '--target', 'codex', '--update', '--force-owned']]);
 });
-test('check on a source checks a follower of an older kit without a follow flag', async t => {
+test('check on a source passes --follow to a follower, also with a tier list', async t => {
   const f = fixture(t); f.pin(); follower(f);
-  const calls = recordCalls(f);
-  assert.equal(await f.run('check', [f.root, '--target', 'claude', '--json']), 0);
-  assert.deepEqual(calls, [
-    [f.root, '--json', '--source-name', NAME, '--target', 'claude', '--check'],
-    [f.root, '--json', '--source-name', NAME, '--target', 'codex', '--check']]);
-});
-test('check on a source passes --follow to a follower whose kit supports it, also with a tier list', async t => {
-  const f = fixture(t); f.pin(); follower(f);
-  f.deps.pinnedSnapshot = () => ({ pkg: selectionPackage(t, 2), snapshot, cleanup() {} });
   const calls = recordCalls(f);
   assert.equal(await f.run('check', [f.root, '--target', 'claude', '--kit', 'unity', '--json']), 0);
   assert.deepEqual(calls, [
-    [f.root, '--kit', 'unity', '--json', '--source-name', NAME, '--target', 'claude', '--check'],
-    [f.root, '--kit', 'unity', '--json', '--follow', 'claude', '--source-name', NAME, '--target', 'codex', '--check']]);
+    [f.root, '--kit', 'unity', '--json', '--target', 'claude', '--check'],
+    [f.root, '--kit', 'unity', '--json', '--follow', 'claude', '--target', 'codex', '--check']]);
 });
 test('update with a tier list on a source runs its follower with --follow', async t => {
   const f = fixture(t); f.pin(); follower(f);
-  f.deps.kitSnapshot = () => ({ pkg: selectionPackage(t, 2), snapshot, cleanup() {} });
   const calls = recordCalls(f);
   assert.equal(await f.run('update', [f.root, '--target', 'claude', '--kit', 'unity', '--json']), 0);
-  assert.deepEqual(calls[1], [f.root, '--kit', 'unity', '--json', '--follow', 'claude', '--source-name', NAME, '--target', 'codex', '--update', '--force']);
+  assert.deepEqual(calls[1], [f.root, '--kit', 'unity', '--json', '--follow', 'claude', '--target', 'codex', '--update', '--force-owned']);
 });
 test('install and uninstall never expand to followers', async t => {
   for (const operation of ['install', 'uninstall']) {
@@ -478,41 +448,13 @@ test('a follower without an installed pin is skipped with a notice', async t => 
   assert.equal(calls.length, 1);
   assert.deepEqual(written, ['zak kit (codex): follows claude but has no installed pin; skipped\n']);
 });
-test('a lock of another source and the z-* entries it owns are not evidence, unowned ones are', async t => {
-  const f = fixture(t), other = target('claude', 'project', f.root, f.env, 'other-kit');
-  fs.mkdirSync(path.join(f.descriptor.skillsRoot, 'z-owned'), { recursive: true });
-  fs.writeFileSync(path.join(f.descriptor.skillsRoot, 'z-owned', 'SKILL.md'), 'x');
-  fs.writeFileSync(other.lockPath, JSON.stringify({ lockVersion: 3, source: 'other-kit', files: { '.claude/skills/z-owned/SKILL.md': {} } }));
-  assert.equal(await f.run('install'), 0);
-  const g = fixture(t);
-  fs.mkdirSync(path.join(g.descriptor.skillsRoot, 'z-unowned'), { recursive: true });
-  fs.writeFileSync(path.join(g.descriptor.skillsRoot, 'z-unowned', 'SKILL.md'), 'x');
-  await assert.rejects(g.run('install'), /legacy/);
-});
-test('a second source installs beside another source on both hosts in project and global scope', async t => {
-  // Lock keys as the kit writes them: project keys are project-relative, global keys use skills/ rules/ agents/,
-  // and a global rules/ key lives in the host's own rules folder (z-rules on Codex).
-  const layouts = {
-    'codex project': { skills: '.agents/skills', rules: '.codex/z-rules', agents: '.codex/agents' },
-    'codex global': { skills: 'skills', rules: 'rules', agents: 'agents', rulesDir: 'z-rules' },
-    'claude project': { skills: '.claude/skills', rules: '.claude/rules', agents: '.claude/agents' },
-    'claude global': { skills: 'skills', rules: 'rules', agents: 'agents', rulesDir: 'rules' },
-  };
-  for (const [label, keys] of Object.entries(layouts)) {
-    const [host, scope] = label.split(' ');
-    for (const withLock of [true, false]) {
+test('a lock of another source is not evidence on either host in project and global scope', async t => {
+  for (const host of ['codex', 'claude']) {
+    for (const scope of ['project', 'global']) {
       const f = fixture(t), other = target(host, scope, f.root, f.env, 'other-kit');
-      const files = {
-        [`${keys.skills}/z-owned/SKILL.md`]: path.join(other.skillsRoot, 'z-owned', 'SKILL.md'),
-        [`${keys.rules}/z-owned.md`]: scope === 'global' ? path.join(other.controlRoot, keys.rulesDir, 'z-owned.md') : path.join(f.root, keys.rules, 'z-owned.md'),
-        [`${keys.agents}/z-owned.toml`]: scope === 'global' ? path.join(other.controlRoot, 'agents', 'z-owned.toml') : path.join(f.root, keys.agents, 'z-owned.toml'),
-      };
-      for (const file of Object.values(files)) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, 'x'); }
-      if (withLock) fs.writeFileSync(other.lockPath, JSON.stringify({ lockVersion: 3, source: 'other-kit',
-        files: Object.fromEntries(Object.keys(files).map(rel => [rel, {}])) }));
-      const args = [scope === 'global' ? '--global' : f.root, '--target', host];
-      if (withLock) assert.equal(await f.run('install', args), 0, label);
-      else await assert.rejects(f.run('install', args), /legacy/, label);
+      fs.mkdirSync(path.dirname(other.lockPath), { recursive: true });
+      fs.writeFileSync(other.lockPath, JSON.stringify({ lockVersion: 3, source: 'other-kit', files: {} }));
+      assert.equal(await f.run('install', [scope === 'global' ? '--global' : f.root, '--target', host]), 0, `${host} ${scope}`);
     }
   }
 });

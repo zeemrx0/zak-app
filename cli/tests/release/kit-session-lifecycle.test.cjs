@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { kitLifecycle } = require('../../src/zak/kit-lifecycle');
 const local = { name: 'fixture-kit', repository: 'fixture/kit', distribution: 'local', transport: 'local', channel: 'local', path: '/kit' };
-test('multi-host lifecycle closes only after every controlled child', async t => {
+test('multi-host lifecycle closes only after every host run', async t => {
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zak-session-')));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
   const previous = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY');
@@ -16,10 +16,10 @@ test('multi-host lifecycle closes only after every controlled child', async t =>
     readPin: () => null, writePin: () => {}, lockSources: () => () => {},
     requireSources: () => [{ name: 'fixture-kit', kind: 'local', path: '/kit' }], localSource: () => local,
     kitSnapshot: async () => ({ pkg: '/fixture', snapshot: {}, cleanup() {} }),
-    async runControlled(_pkg, _args, callbacks) {
-      events.push(callbacks.descriptor.host);
-      await callbacks.onPrepare(callbacks.descriptor);
-      await callbacks.onResult({ complete: true, exitCode: 0 });
+    async runKitHost({ descriptor, onPrepare, onResult }) {
+      events.push(descriptor.host);
+      await onPrepare(descriptor);
+      await onResult({ complete: true, exitCode: 0 });
       return { code: 0 };
     },
     finishKitSession: code => events.push(['end', code]),
@@ -42,7 +42,7 @@ test('interactive missing kit folder reports its diagnostic before closing', asy
     requireSources: () => [{ name: 'fixture-kit', kind: 'local', path: '/kit' }],
     localSource: () => { throw Error('local kit folder not found: /kit'); },
     selectInstalledTargets: async () => { events.push('select'); return { code: 0, targets: ['codex'] }; },
-    runControlled: async () => { throw Error('a missing kit folder must stop before apply'); },
+    runKitHost: async () => { throw Error('a missing kit folder must stop before apply'); },
     finishKitSession: code => events.push(['end', code]),
   };
   assert.equal(await kitLifecycle('install', [home], { HOME: home }, dependencies), 1);

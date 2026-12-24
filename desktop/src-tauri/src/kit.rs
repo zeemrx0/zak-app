@@ -70,15 +70,14 @@ fn valid_source(name: &str) -> bool {
 
 const KINDS: &[&str] = &["skills", "rules", "agents"];
 
-/// `kit/kind/name`: a valid kit, `skills|rules|agents`, and a `z-` name of `[a-z0-9-]` with an optional `.md`.
+/// `kit/kind/name`: a valid kit, `skills|rules|agents`, and a name as the CLI accepts it.
 fn valid_item(id: &str) -> bool {
     let parts: Vec<&str> = id.split('/').collect();
     let [kit, kind, name] = parts[..] else { return false };
-    let stem = name.strip_suffix(".md").unwrap_or(name);
-    valid_kit(kit)
+    valid_source(kit)
         && KINDS.contains(&kind)
-        && stem.starts_with("z-")
-        && stem.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && name.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
 }
 
 fn project_path(path: &str) -> Result<&str, String> {
@@ -553,6 +552,12 @@ mod tests {
     }
 
     #[test]
+    fn plain_item_names_are_accepted() {
+        let ids = ["plain-kit/rules/style.md", "plain-kit/skills/my_skill", "plain-kit/agents/Helper.v2.md", "plain-kit/rules/_shared"];
+        assert!(build_argv(&selecting(Action::Update, Scope::Global, &ids)).is_ok());
+    }
+
+    #[test]
     fn bad_item_ids_are_rejected() {
         for bad in [
             "",
@@ -560,11 +565,17 @@ mod tests {
             "general/skills",
             "general/skills/z-a/extra",
             "general/tools/z-a",
-            "general/skills/ste",
-            "general/skills/z-A",
-            "general/skills/z-a b",
-            "general/skills/z-a.txt",
+            "general/skills/a b",
+            "general/skills/a,b",
+            "general/skills/.hidden",
+            "general/skills/..",
+            "general/skills/-flag",
+            "general/skills/caf\u{e9}",
+            "general/skills/a\nb",
             "-general/skills/z-a",
+            "General/skills/x",
+            "1kit/skills/x",
+            "a_b/skills/x",
             "gen eral/skills/z-a",
             "--force",
         ] {

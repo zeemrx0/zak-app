@@ -1,14 +1,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
-// Writes a minimal kit repository: a versionless installer package with the control entry points, and one kit folder
-// kits/<id> per kit id. Returns the repository root; each kit folder is a kit source named by its folder.
-function writeKit(dir, { name = 'fixture-kit', protocol = 2, kits = ['general'], repository = `https://github.com/fixture/${name}.git` } = {}) {
-  fs.mkdirSync(path.join(dir, 'scripts'), { recursive: true });
-  fs.mkdirSync(path.join(dir, 'src/installer/cli'), { recursive: true });
-  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ name, private: true, kitControlProtocol: protocol,
-    kitSelectionProtocol: 2, repository: { url: repository } }));
-  fs.writeFileSync(path.join(dir, 'scripts/ship-kit.cjs'), '// fixture');
-  fs.writeFileSync(path.join(dir, 'src/installer/cli/kit-control.js'), '// fixture');
+// Writes a minimal kit repository: one kit folder kits/<id> per kit id. Returns the repository root; each kit folder is
+// a kit source named by its folder.
+function writeKit(dir, { kits = ['general'] } = {}) {
   for (const id of kits) writeKitFolder(path.join(dir, 'kits', id));
   return dir;
 }

@@ -7,14 +7,14 @@ const { kitSourceCommand } = require('../../src/zak/kit-source-command');
 const { readSources, requireSources, addSource, registeredSource } = require('../../src/zak/kit-sources');
 const { localSource, readKit, defaultLocalPath, declaresKit, detectKit, resourceFolders, localTag } = require('../../src/zak/kit-local-source');
 const { stateRoot, pinKey, writePin } = require('../../src/zak/kit-source-pins');
-const { resolveTarget } = require('../../src/zak/kit-target-locator');
+const { resolveTarget } = require('../../src/kit-engine/shared/target-contract');
 const { writeKit, writeKitFolder, kitDir } = require('../kit-fixture.cjs');
 // Two kit repositories: `repo` holds the general and extra kits, `other` holds its own general kit.
 function home(t) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zak-source-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  const repo = writeKit(path.join(root, 'repo'), { name: 'alpha-kit', kits: ['general', 'extra'] });
-  const other = writeKit(path.join(root, 'other'), { name: 'beta-kit' });
+  const repo = writeKit(path.join(root, 'repo'), { kits: ['general', 'extra'] });
+  const other = writeKit(path.join(root, 'other'));
   return { root, repo, other, general: kitDir(repo, 'general'), extra: kitDir(repo, 'extra'), vars: { HOME: root } };
 }
 function capture(t) {
@@ -29,8 +29,8 @@ const descriptorOf = (h, name) => resolveTarget({ host: 'claude', scope: 'projec
 // A pin that records an installed source, enough for the removal guard.
 function pin(h, source, state) {
   writePin({ schema: 1, descriptor: descriptorOf(h, source.name), source, state, operation: 'install',
-    snapshot: { id: 'a'.repeat(64), tag: localTag('a'.repeat(64)), files: { 'package.json': 'b'.repeat(64),
-      'scripts/ship-kit.cjs': 'c'.repeat(64), 'src/installer/cli/kit-control.js': 'd'.repeat(64) } } }, h.vars);
+    snapshot: { id: 'a'.repeat(64), tag: localTag('a'.repeat(64)),
+      files: { [`kits/${source.name}/skills/z-${source.name}/SKILL.md`]: 'b'.repeat(64) } } }, h.vars);
 }
 test('source add stores a relative or absolute kit folder under its folder name', async t => {
   const h = home(t); capture(t);
@@ -45,19 +45,30 @@ test('a repository root is not a source, and the refusal names its kit folders',
   for (const skipped of ['.hidden', 'node_modules', 'evals']) writeKitFolder(path.join(h.repo, 'kits', skipped), ['rules']);
   await assert.rejects(kitSourceCommand(['add', h.repo], h.vars, { ...quiet, cwd: h.root }),
     { message: `not a kit source: ${h.repo} is a kit repository; pick a kit folder: kits/extra, kits/general` });
-  await assert.rejects(kitSourceCommand(['add', h.root], h.vars, { ...quiet, cwd: h.root }), /has no installer/);
+  await assert.rejects(kitSourceCommand(['add', h.root], h.vars, { ...quiet, cwd: h.root }), /has two skills folders/);
   assert.deepEqual(readSources(h.vars), []);
 });
-test('source add refuses a bad folder, a duplicate name or path, and an old installer', async t => {
+test('a kit folder is a source wherever it sits, without an installer', async t => {
+  const h = home(t); capture(t);
+  const loose = writeKitFolder(path.join(h.root, 'loose'));
+  const nested = writeKitFolder(path.join(h.repo, 'kits/group/inner'));
+  assert.equal(await kitSourceCommand(['add', loose, nested], h.vars, { ...quiet, cwd: h.root }), 0);
+  assert.deepEqual(readSources(h.vars).map(source => [source.name, source.path]), [['loose', loose], ['inner', nested]]);
+});
+test('a kit folder that is too large to search is refused', async t => {
+  const h = home(t); capture(t);
+  const kit = writeKitFolder(path.join(h.root, 'huge'));
+  const bulk = path.join(kit, 'bulk');
+  fs.mkdirSync(bulk);
+  for (let index = 0; index < 20000; index++) fs.writeFileSync(path.join(bulk, `f${index}`), '');
+  await assert.rejects(kitSourceCommand(['add', kit], h.vars, { ...quiet, cwd: h.root }),
+    { message: `kit folder ${kit} is too large to search: more than 20000 entries` });
+  assert.deepEqual(readSources(h.vars), []);
+});
+test('source add refuses a bad folder and a duplicate name or path', async t => {
   const h = home(t); capture(t);
   const deps = { ...quiet, cwd: h.root };
   await assert.rejects(kitSourceCommand(['add', 'missing'], h.vars, deps), /not found/);
-  const old = writeKit(path.join(h.root, 'old'), { name: 'old-kit', protocol: 1, kits: ['legacy'] });
-  await assert.rejects(kitSourceCommand(['add', kitDir(old, 'legacy')], h.vars, deps), /control protocol 1; zak requires 2/);
-  const orphan = writeKitFolder(path.join(h.root, 'loose'));
-  await assert.rejects(kitSourceCommand(['add', orphan], h.vars, deps), /has no installer/);
-  const nested = writeKitFolder(path.join(h.repo, 'kits/group/inner'));
-  await assert.rejects(kitSourceCommand(['add', nested], h.vars, deps), /must sit directly in/);
   const empty = path.join(h.repo, 'kits/empty');
   fs.mkdirSync(path.join(empty, 'agents/skills'), { recursive: true });
   await assert.rejects(kitSourceCommand(['add', empty], h.vars, deps),
@@ -123,7 +134,7 @@ test('detection needs SKILL.md to be a file and refuses an unreadable folder by 
   try { assert.throws(() => detectKit(kit), error => error.message.startsWith(`cannot read kit folder ${locked} (`)); }
   finally { fs.chmodSync(locked, 0o700); }
 });
-test('an unpacked installer declares the kit of each kit folder with resources', t => {
+test('a snapshot declares the kit of each kit folder with resources', t => {
   const h = home(t);
   assert.equal(declaresKit(h.repo, 'general'), true);
   assert.equal(declaresKit(h.repo, 'missing'), false);
@@ -202,7 +213,7 @@ test('the suggested path is the current kit folder or the first kit folder of a 
 });
 test('local sources take their name from the kit folder and use the local channel without a version', t => {
   const h = home(t);
-  assert.deepEqual(localSource(h.general), { name: 'general', repository: 'fixture/alpha-kit', transport: 'local', channel: 'local', distribution: 'local', path: h.general });
+  assert.deepEqual(localSource(h.general), { name: 'general', transport: 'local', channel: 'local', distribution: 'local', path: h.general });
   assert.equal(localSource(writeKitFolder(kitDir(h.repo, 'rules-only'), ['rules'])).name, 'rules-only');
 });
 test('an empty registry explains the replaced single-source setting when its file remains', t => {

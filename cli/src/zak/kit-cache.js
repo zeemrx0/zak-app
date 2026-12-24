@@ -1,34 +1,28 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawnSync } = require('node:child_process');
 const { validateSource } = require('../release/release-download');
-const { releaseRepository } = require('../release/release-metadata');
 const { hash, files, safeParents } = require('./cli-safety');
 const { acquire } = require('./cli-lock');
 const { privateDirectory, readPrivate } = require('./kit-private-state');
 const { validateSnapshot } = require('./kit-source-pins');
-const { packLocal, declaresKit, localTag } = require('./kit-local-source');
+const { packLocal, declaresKit } = require('./kit-local-source');
 function envelope(pkg, receipt, cleanup = () => {}) {
-  let metadata;
-  try { metadata = JSON.parse(fs.readFileSync(path.join(pkg, 'package.json'), 'utf8')); }
-  catch { throw new Error('invalid controlled kit metadata'); }
-  if (metadata.kitControlProtocol !== 2) throw new Error('kit release requires source-control protocol 2');
   const snapshot = { id: receipt.id, tag: receipt.tag, files: receipt.files };
   validateSnapshot(snapshot);
   return { pkg, snapshot, cleanup };
 }
-// Kit folders sit directly in <installer>/kits, so the installer root follows from the folder path.
-const installerRoot = source => path.dirname(path.dirname(source.path));
-// What a cache entry is shared by: every kit source of one installer root uses one packed copy, so the
-// receipt names the root, not the kit.
+// A source without a repository caches by its kit folder. Older pins name a repository: their snapshot was packed
+// from the installer two folders above the kit and cached for that installer, and keeps that key.
+const cacheOwner = source => source.repository ? path.dirname(path.dirname(source.path)) : source.path;
 const cacheIdentity = source => ({ repository: source.repository, transport: source.transport, channel: source.channel,
-  distribution: source.distribution, root: installerRoot(source) });
+  distribution: source.distribution, root: cacheOwner(source) });
 function cacheRoot(source, env) {
   if (!env.HOME || !path.isAbsolute(env.HOME) || env.XDG_DATA_HOME && !path.isAbsolute(env.XDG_DATA_HOME))
     throw new Error('absolute HOME and XDG_DATA_HOME are required');
   const base = env.XDG_DATA_HOME || path.join(env.HOME, '.local/share');
-  const key = source.transport === 'local' ? `${source.repository}:local:${installerRoot(source)}` : `${source.repository}:${source.transport}`;
+  const key = source.transport !== 'local' ? `${source.repository}:${source.transport}`
+    : source.repository ? `${source.repository}:local:${cacheOwner(source)}` : cacheOwner(source);
   return safeParents(path.join(base, 'zak-kit-cache', hash(Buffer.from(key)), source.channel));
 }
 function load(root, source) {
@@ -57,12 +51,7 @@ async function kitPackage(source, refresh, env = process.env, options = {}) {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'zak-kit-'));
   let retained = false;
   try {
-    const { pkg, id, tag } = packLocal(source, path.join(temporary, 'unpacked'));
-    let metadata;
-    try { metadata = JSON.parse(fs.readFileSync(path.join(pkg, 'package.json'))); }
-    catch (cause) { throw new Error('invalid kit metadata', { cause }); }
-    if (!declaresKit(pkg, source.name) || tag !== localTag(id) || releaseRepository(metadata) !== source.repository ||
-        !fs.existsSync(path.join(pkg, 'scripts/ship-kit.cjs'))) throw new Error('kit archive identity or entry point mismatch');
+    const { pkg, id, tag } = packLocal(source, path.join(temporary, 'package'));
     const inventory = files(pkg);
     const receipt = { ...cacheIdentity(source), id, tag, files: inventory };
     if (options.envelope) envelope(pkg, receipt);
@@ -96,9 +85,4 @@ async function kitPackage(source, refresh, env = process.env, options = {}) {
     } finally { releaseLock(); }
   } finally { if (!retained) fs.rmSync(temporary, { recursive: true, force: true }); }
 }
-function runKit(pkg, args) {
-  const result = spawnSync(process.execPath, [path.join(pkg, 'scripts/ship-kit.cjs'), ...args], { stdio: 'inherit' });
-  if (result.error) throw result.error;
-  return result.status ?? 1;
-}
-module.exports = { kitPackage, runKit, cacheRoot };
+module.exports = { kitPackage, cacheRoot };

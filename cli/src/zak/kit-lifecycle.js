@@ -1,16 +1,16 @@
 const fs = require('node:fs');
 const ui = require('./cli-ui');
 const path = require('node:path');
-const { resolveTarget, globalTarget } = require('./kit-target-locator');
+const { resolveTarget } = require('../kit-engine/shared/target-contract');
 const { kitSnapshot, pinnedSnapshot } = require('./kit-snapshot');
-const { runControlled } = require('./kit-control-runner');
+const { runKitHost, kitPaths } = require('../kit-engine/run');
 const { selectInstalledTargets, finishKitSession } = require('./kit-update-picker');
 const { pinKey, readPin, writePin, removePin, legacyPin, lockSources } = require('./kit-source-pins');
+const { privateBytes } = require('./kit-private-state');
 const { requireSources, registeredSource } = require('./kit-sources');
 const { NAME, localSource } = require('./kit-local-source');
-const { LEGACY_LOCK_NAMES, SOURCE_LOCK } = require('./kit-target-locator');
+const { LEGACY_LOCK_NAMES } = require('../kit-engine/shared/target-contract');
 const { withFollowers } = require('./kit-followers');
-const { assertSelectionProtocol, supportsSelection, SELECTION_FLAGS } = require('./kit-inventory');
 const HOSTS = ['codex', 'claude'];
 const REMOVED_HOSTS = { omp: ['OMP', '.omp/'], pi: ['Pi', '.pi/'] };
 function removedHostError(host) {
@@ -67,44 +67,23 @@ function assertNoTierInstall(descriptor, env) {
   const old = legacyPin(descriptor, env);
   if (old) throw TIER_INSTALL(old);
 }
-// Path segments that the locks of the kit sources in this folder record. A z-* entry with one of these names is owned.
-// A global lock records rules/<file>, and the host keeps those files in its own rules folder (z-rules on Codex).
-function ownedNames(descriptor, env) {
-  const owned = new Set();
-  const dir = path.dirname(descriptor.lockPath);
-  const rulesDir = descriptor.scope === 'global' ? globalTarget(descriptor.host, env, SOURCE_LOCK.exec(path.basename(descriptor.lockPath))[1]).rules : null;
-  for (const name of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
-    if (!SOURCE_LOCK.test(name)) continue;
-    try {
-      for (const rel of Object.keys(JSON.parse(fs.readFileSync(path.join(dir, name), 'utf8')).files)) {
-        rel.split('/').forEach(part => owned.add(part));
-        if (rulesDir && rel.startsWith('rules/')) owned.add(rulesDir);
-      }
-    } catch { /* an unreadable lock owns nothing; the kit reports it when it runs */ }
-  }
-  return owned;
+// A fresh install refuses a lock of this source that has no receipt. The engine reports any other file in the way.
+function assertUntouched(descriptor) {
+  if (fs.existsSync(descriptor.lockPath))
+    throw new Error('untrusted legacy target; remove it with its original installer, review retained edits, then reinstall');
 }
-// Uninstall removes owned files, not their parent directories. Empty trees do
-// not establish ownership; files, links, and uninspectable trees still do.
-function legacyContent(file, budget = { remaining: 4096 }, depth = 0) {
-  if (depth > 64 || --budget.remaining < 0) return true;
-  const entry = fs.lstatSync(file);
-  if (!entry.isDirectory() || entry.isSymbolicLink()) return true;
-  return fs.readdirSync(file).some(name => legacyContent(path.join(file, name), budget, depth + 1));
-}
-// A fresh install refuses z-* content that no source lock owns, and a lock of this source that has no receipt.
-function assertUntouched(descriptor, env) {
-  const owned = ownedNames(descriptor, env);
-  let evidence = fs.existsSync(descriptor.lockPath);
-  const roots = new Set([descriptor.controlRoot, descriptor.skillsRoot,
-    ...['skills', 'rules', 'z-rules', 'agents'].map(rel => path.join(descriptor.controlRoot, rel))]);
-  for (const root of roots) {
-    const entry = fs.lstatSync(root, { throwIfNoEntry: false });
-    if (!entry) continue;
-    if (entry.isSymbolicLink() || !entry.isDirectory()) throw new Error('unsafe legacy target inspection');
-    if (fs.readdirSync(root).some(name => /^z[-_]|^\.z-/.test(name) && !owned.has(name) && legacyContent(path.join(root, name)))) evidence = true;
-  }
-  if (evidence) throw new Error('untrusted legacy target; remove it with its original installer, review retained edits, then reinstall');
+// The committed lock paths a receipt backs. An older receipt lists none: its own snapshot tells which paths it installed.
+function ownedPaths(pin, env, deps) {
+  if (!pin || pin.owned) return pin?.owned || [];
+  let handle;
+  try {
+    handle = deps.pinnedSnapshot(pin, env);
+    return deps.kitPaths({ kitsRoot: path.join(handle.pkg, 'kits'), source: pin.source.name,
+      host: pin.descriptor.host, scope: pin.descriptor.scope, env });
+  } catch {
+    // Without its snapshot nothing is backed, so every file the lock claims needs a typed --force.
+    return [];
+  } finally { handle?.cleanup(); }
 }
 function chooseSource(sources, name) {
   if (name) {
@@ -117,11 +96,11 @@ function chooseSource(sources, name) {
 }
 async function kitLifecycle(operation, args, env = process.env, dependencies = {}) {
   if (!['install', 'update', 'check', 'uninstall'].includes(operation)) throw new Error('invalid kit lifecycle operation');
-  const deps = { resolveTarget, kitSnapshot, pinnedSnapshot, runControlled,
+  const deps = { resolveTarget, kitSnapshot, pinnedSnapshot, runKitHost, kitPaths,
     readPin, writePin, removePin, lockSources, selectInstalledTargets, finishKitSession,
     requireSources, localSource, ...dependencies };
   const parsed = targetArgs(args), readonly = parsed.readonly || operation === 'check';
-  const operationFlags = { install: [], update: ['--update', '--force'], check: ['--check'], uninstall: ['--uninstall', '--force'] }[operation];
+  const operationFlags = { install: [], update: ['--update', '--force-owned'], check: ['--check'], uninstall: ['--uninstall', '--force-owned'] }[operation];
   let releaseLock, sessionStarted = false, sessionExit = 1;
   const visual = !args.includes("--json") && !!process.stdout.isTTY;
   let sources;
@@ -172,7 +151,7 @@ async function kitLifecycle(operation, args, env = process.env, dependencies = {
       const pin = deps.readPin(descriptor, env);
       if (!pin) {
         if (operation !== 'install') throw new Error(`no installed kits from source ${kitSource} on ${descriptor.host}`);
-        assertUntouched(descriptor, env);
+        assertUntouched(descriptor);
       } else if (pin.state !== 'installed' && operation !== 'uninstall' && pin.operation !== operation)
         throw new Error('pending source operation must be resumed or uninstalled');
       const exact = !!pin && (pin.state !== 'installed' || operation === 'check' || operation === 'uninstall');
@@ -184,20 +163,43 @@ async function kitLifecycle(operation, args, env = process.env, dependencies = {
       try {
         handle = exact ? deps.pinnedSnapshot(pin, env) : await deps.kitSnapshot(source, { readonly }, env);
         if (!args.includes('--json')) ui.info(`Kit source (${descriptor.host}, ${source.name}): local ${source.path} ${handle.snapshot.tag}`, { plain: !visual });
-        const pending = { schema: 1, descriptor, source, snapshot: handle.snapshot, state: 'pending', operation };
+        const owned = ownedPaths(pin, env, deps);
+        // owned holds committed paths only. intended holds what a run may write before its lock commits.
+        const pending = { schema: 1, descriptor, source, snapshot: handle.snapshot, state: 'pending', operation, owned,
+          ...(pin?.intended && { intended: pin.intended }) };
+        const removed = new Set();
+        let committed, wrote = false, oversized = false;
+        const receipt = { owned, intended: pin?.intended,
+          onPlan(plan) {
+            // An older receipt also backs items that were never selected. Only the current lock tells what is installed.
+            const locked = new Set(plan.locked), held = new Set(owned.filter(rel => locked.has(rel)));
+            const intended = { ...pending.intended,
+              ...Object.fromEntries(Object.entries(plan.writes).filter(([rel]) => !held.has(rel))) };
+            const next = Object.keys(intended).length ? { ...pending, intended } : pending;
+            // Both records this run can leave must be readable, so they are sized before a host file changes.
+            try { privateBytes(next); privateBytes({ ...pending, state: 'installed', owned: plan.owned, intended: undefined }); }
+            catch (error) { oversized = true; throw error; }
+            Object.assign(pending, next);
+            deps.writePin(pending, env);
+          },
+          onChange(rel, after) {
+            wrote = true;
+            if (after === null && operation === 'uninstall') removed.add(rel);
+          },
+          onCommit(paths) { committed = paths; } };
         // --no-follow names the --target hosts only; a host added because it follows one of them keeps its link.
         const rest = expanded ? parsed.rest.filter(arg => arg !== '--no-follow') : parsed.rest;
-        // A follower copies its source on update. On check it does too when its kit knows the flag, so an explicit tier
-        // list on the source does not read as a link break. An older kit keeps today's check.
+        // A follower copies its source on update and check, so an explicit tier list on the source does not read
+        // as a link break.
         const link = follow && !rest.some(arg => ['--follow', '--no-follow'].includes(arg)) &&
-          (operation === 'update' || (operation === 'check' && supportsSelection(handle.pkg)));
-        // The installer serves the one kit folder this source names; that name also names its lock.
-        const forwarded = [...rest, ...(link ? ['--follow', follow] : []), '--source-name', source.name, '--target', descriptor.host,
+          (operation === 'update' || operation === 'check');
+        const forwarded = [...rest, ...(link ? ['--follow', follow] : []), '--target', descriptor.host,
           ...operationFlags.filter(flag => !rest.includes(flag))];
         if (follow && !args.includes('--json')) ui.info(`zak kit (${descriptor.host}): follows ${follow}`, { plain: !visual });
-        if (forwarded.some(arg => SELECTION_FLAGS.includes(arg))) assertSelectionProtocol(handle.pkg, handle.snapshot.tag);
         sessionStarted = visual;
-        const result = await deps.runControlled(handle.pkg, forwarded, { env, descriptor,
+        // The engine serves the one kit folder this source names; that name also names its lock.
+        const result = await deps.runKitHost({ kitsRoot: path.join(handle.pkg, 'kits'), source: source.name, args: forwarded,
+          env, descriptor, receipt,
           onPrepare(actual) {
             if (pinKey(actual) !== pinKey(descriptor)) throw new Error('installer target mismatch');
             pending.descriptor = actual;
@@ -206,17 +208,29 @@ async function kitLifecycle(operation, args, env = process.env, dependencies = {
           onResult(packet) {
             if (readonly) return;
             const ok = packet.complete && packet.exitCode === 0;
-            // A first install that failed before any lock of this source was written has nothing to resume or uninstall.
-            if (operation === 'uninstall' && ok || operation === 'install' && !ok && !pin && !fs.existsSync(pending.descriptor.lockPath)) deps.removePin(descriptor, env);
-            else deps.writePin({ ...pending, state: ok ? 'installed' :
-              operation === 'uninstall' ? 'cleanup-required' : 'pending' }, env);
+            // A first install that failed before it wrote anything has nothing to resume or uninstall.
+            if (operation === 'uninstall' && ok ||
+                operation === 'install' && !ok && !pin && !wrote && !fs.existsSync(pending.descriptor.lockPath))
+              return deps.removePin(descriptor, env);
+            // A refused run changed nothing, so the earlier record stays as it was, and a corrected kit can update.
+            if (pin && (oversized || operation === 'update' && pin.state === 'installed' && !ok && !wrote && !committed)) return deps.writePin(pin, env);
+            const record = { ...pending, state: ok ? 'installed' : operation === 'uninstall' ? 'cleanup-required' : 'pending' };
+            if (committed) {
+              record.owned = committed;
+              delete record.intended;
+            } else if (removed.size) {
+              // A partial uninstall gives up the paths it removed, so a later file there is not taken for zak's.
+              record.owned = owned.filter(rel => !removed.has(rel));
+              if (record.intended)
+                record.intended = Object.fromEntries(Object.entries(record.intended).filter(([rel]) => !removed.has(rel)));
+            }
+            deps.writePin(record, env);
           } });
         const code = result.code || (!readonly && result.result?.complete === false ? 2 : 0);
         if (code === 1 || exitCode === 1) exitCode = 1;
         else if (code) exitCode = code;
-      } catch (error) {
-        const message = error.selectionProtocol ? error.message : 'source-bound operation failed; retained state must be inspected before retrying';
-        ui.error(`zak kit (${descriptor.host}): ${message}`, { plain: !visual });
+      } catch {
+        ui.error(`zak kit (${descriptor.host}): source-bound operation failed; retained state must be inspected before retrying`, { plain: !visual });
         exitCode = 1;
       } finally { handle?.cleanup(); }
     }

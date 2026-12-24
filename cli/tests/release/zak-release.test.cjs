@@ -33,17 +33,8 @@ test('real CLI release upgrades independently and preserves kit state/cache', { 
   assert.notEqual(second.archive, first.archive, 'upgrade fixture must use a distinct version');
   const secondBytes = fs.readFileSync(path.join(second.out, second.archive));
   const kitRoot = path.join(dir, 'kit');
-  writeKit(kitRoot, { name: 'fixture-kit', kits: ['fixture-kit'], version: '9.0.0', repository: 'https://github.com/fixture/kit.git' });
-  fs.copyFileSync(path.join(ROOT, 'src/zak/kit-target-locator.js'), path.join(kitRoot, 'target-locator.js'));
-  fs.writeFileSync(path.join(kitRoot, 'scripts/ship-kit.cjs'), `
-const fs=require('node:fs'),p=require('node:path'),a=process.argv.slice(2),f=p.join(process.cwd(),'.fixture-kit');
-const host=a[a.indexOf('--target')+1];const descriptor=require('../target-locator').resolveTarget({host,scope:'project',project:process.cwd(),source:'fixture-kit'});
-process.on('message',m=>{if(m.sequence===1){
-if(a.includes('--uninstall')){fs.rmSync(descriptor.lockPath,{force:true});fs.rmSync(f,{force:true});}
-else if(!a.includes('--check')){fs.mkdirSync(descriptor.controlRoot,{recursive:true});fs.writeFileSync(descriptor.lockPath,'owned');fs.writeFileSync(f,'kit 9.0.0');}
-else if(fs.readFileSync(f,'utf8')!=='kit 9.0.0')process.exitCode=2;
-process.send({schema:1,kind:'result',sequence:2,descriptor,exitCode:process.exitCode||0,complete:!process.exitCode});
-}else process.disconnect();});process.send({schema:1,kind:'prepare',sequence:1,descriptor});`);
+  writeKit(kitRoot, { kits: ['fixture-kit'] });
+  const installed = path.join(project, '.claude/skills/z-fixture-kit/SKILL.md');
   let corrupt = false;
   const server = http.createServer((req, res) => {
     if (req.url === '/api/latest') res.end(JSON.stringify(metadata(second.tag, second.archive, secondBytes)));
@@ -67,7 +58,7 @@ process.send({schema:1,kind:'result',sequence:2,descriptor,exitCode:process.exit
   const kitOptions = ['--target', 'claude,codex', '--json'];
   await command(['kit', 'source', 'add', kitDir(kitRoot, 'fixture-kit')]);
   await command(['kit', 'install', ...kitOptions]);
-  const beforeKit = fs.readFileSync(path.join(project, '.fixture-kit'));
+  const beforeKit = fs.readFileSync(installed);
   const receipt = path.join(home, '.local/share/zak/receipt.json');
   corrupt = true;
   const failed = await runZak(launcher, ['self-update'], env, project);
@@ -75,7 +66,7 @@ process.send({schema:1,kind:'result',sequence:2,descriptor,exitCode:process.exit
   assert.equal((await command(['--version'])).trim(), first.version);
   corrupt = false; await command(['self-update']);
   assert.equal((await command(['--version'])).trim(), second.version);
-  assert.deepEqual(fs.readFileSync(path.join(project, '.fixture-kit')), beforeKit);
+  assert.deepEqual(fs.readFileSync(installed), beforeKit);
   const beforeCli = fs.readFileSync(receipt);
   await command(['kit', 'update', ...kitOptions]);
   assert.deepEqual(fs.readFileSync(receipt), beforeCli);
@@ -90,6 +81,6 @@ process.send({schema:1,kind:'result',sequence:2,descriptor,exitCode:process.exit
   assert.equal(resumed.code, 0, resumed.output);
   assert.equal(fs.existsSync(cliRoot + '.uninstall.json'), false);
   assert.equal(fs.existsSync(launcher), false);
-  assert.deepEqual(fs.readFileSync(path.join(project, '.fixture-kit')), beforeKit);
+  assert.deepEqual(fs.readFileSync(installed), beforeKit);
   assert.ok(fs.existsSync(path.join(home, '.local/share/zak-kit-cache')));
 });

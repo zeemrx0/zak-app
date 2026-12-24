@@ -4,11 +4,11 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { kitLifecycle } = require('../../src/zak/kit-lifecycle');
-const { resolveTarget } = require('../../src/zak/kit-target-locator');
-// ZAK_TARGET_KIT_SOURCE is a kit repository root; its kits/general folder is the registered source.
-const KIT = process.env.ZAK_TARGET_KIT_SOURCE;
+const { resolveTarget } = require('../../src/kit-engine/shared/target-contract');
+// A snapshot of the fixture kits; the kits/general folder of it is the registered source.
+const KIT = path.resolve(__dirname, '../engine/fixtures');
 for (const host of ['codex', 'claude']) for (const scope of ['project', 'global'])
-test(`zak force policy restores and removes edited ${host} ${scope} files`, { skip: !KIT }, async t => {
+test(`zak force policy restores and removes edited ${host} ${scope} files`, async t => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'zak-force-live-')));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const home = path.join(root, 'home'), project = path.join(root, 'project');
@@ -17,7 +17,7 @@ test(`zak force policy restores and removes edited ${host} ${scope} files`, { sk
   for (const key of ['XDG_DATA_HOME', 'CODEX_HOME', 'CLAUDE_CONFIG_DIR']) delete env[key];
   const descriptor = resolveTarget({ host, scope, project, env, source: 'general' });
   const folder = path.join(KIT, 'kits/general');
-  const source = { name: 'general', repository: 'fixture/kit', distribution: 'local', transport: 'local', channel: 'local', path: folder };
+  const source = { name: 'general', distribution: 'local', transport: 'local', channel: 'local', path: folder };
   const handle = { pkg: KIT, snapshot: { id: 'a'.repeat(64), tag: 'local-aaaaaaaaaaaa', files: {} }, cleanup() {} };
   let pin;
   const deps = {

@@ -52,7 +52,7 @@ test('release archive has runtime closure and excludes identity/token canaries',
   }
 });
 test('missing required runtime and unresolved imports prevent release outputs', t => {
-  for (const rel of ['src/zak/kit-control-runner.js', 'src/zak/kit-update-picker.js', 'src/zak/cli-lock.js']) {
+  for (const rel of ['src/kit-engine/run.js', 'src/zak/kit-update-picker.js', 'src/zak/cli-lock.js']) {
     const f = fixture(t); fs.unlinkSync(path.join(f.source, rel));
     assert.throws(() => buildRelease(f.source, f.out), /runtime/);
     assert.equal(fs.existsSync(f.out), false);

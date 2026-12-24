@@ -28,18 +28,28 @@ function privateDirectory(file, create = false) {
   }
   return root;
 }
+// A receipt lists a kit's files twice (snapshot and owned paths), and a kit holds up to 20,000 entries.
+const LIMIT = 16 * 1024 * 1024;
+/** The bytes to store for a value, or an error when they could not be read back. */
+function privateBytes(value) {
+  const bytes = Buffer.from(JSON.stringify(value));
+  if (bytes.length > LIMIT)
+    throw new Error(`private source receipt would be ${bytes.length} bytes, above the ${LIMIT}-byte limit; select fewer items with --select`);
+  return bytes;
+}
 function readPrivate(file) {
   safeParents(file);
   const entry = inspect(file, false);
   if (!entry) return null;
   if (entry.mode & 0o077) throw new Error('private source receipt permissions are unsafe');
-  if (entry.size > 4 * 1024 * 1024) throw new Error('private source receipt is too large');
+  if (entry.size > LIMIT) throw new Error('private source receipt is too large');
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); }
   catch { throw new Error('invalid private source receipt'); }
 }
 function writePrivate(file, value) {
+  const bytes = privateBytes(value);
   privateDirectory(path.dirname(file), true);
   inspect(file, false);
-  atomic(file, Buffer.from(JSON.stringify(value)));
+  atomic(file, bytes);
 }
-module.exports = { privateDirectory, readPrivate, writePrivate };
+module.exports = { privateDirectory, privateBytes, readPrivate, writePrivate };

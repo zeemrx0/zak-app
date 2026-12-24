@@ -219,6 +219,14 @@ test("buildSourceTree leaves out a source that could not be read", () => {
   assert.deepEqual(buildSourceTree([]), []);
 });
 
+test("buildSourceTree and itemKey keep unprefixed names with dots and underscores", () => {
+  const names = [["skills", "my_skill"], ["rules", "style.md"], ["agents", "Helper.v2.md"]];
+  const items = names.map(([category, name]) => ({ id: `plain-kit/${category}/${name}`, kit: "plain-kit", category, label: name.replace(/\.md$/, ""), requires: [] }));
+  const [source] = buildSourceTree([{ name: "plain-kit", items, kits: [{ id: "plain-kit", name: "plain-kit" }] }]);
+  assert.deepEqual(source.kits[0].kinds.flatMap((k) => k.items.map((i) => [i.label, splitKey(i.id).id])),
+    [["style", "plain-kit/rules/style.md"], ["my_skill", "plain-kit/skills/my_skill"], ["Helper.v2", "plain-kit/agents/Helper.v2.md"]]);
+});
+
 test("itemKey and splitKey round trip an ID that holds slashes and colons", () => {
   const key = itemKey("team-kit", "general/skills/z-a");
   assert.deepEqual(splitKey(key), { source: "team-kit", id: "general/skills/z-a" });

@@ -19,14 +19,18 @@ function pinnedSnapshot(pin, env = process.env) {
   const actual = files(pkg);
   if (JSON.stringify(Object.entries(actual).sort()) !== JSON.stringify(Object.entries(pin.snapshot.files).sort()))
     throw new Error('pinned kit generation was edited; kept');
-  let metadata;
-  try { metadata = JSON.parse(fs.readFileSync(path.join(pkg, 'package.json'), 'utf8')); }
-  catch { throw new Error('invalid pinned kit metadata'); }
   // A local snapshot's tag derives from its content id. Pins written before local kits lost their version keep
   // a stable or beta channel and a v<version> tag.
-  const tagged = pin.source.channel === LOCAL_CHANNEL ? pin.snapshot.tag === localTag(pin.snapshot.id) : `v${metadata.version}` === pin.snapshot.tag;
-  if (metadata.kitControlProtocol !== 2 || !declaresKit(pkg, pin.source.name) || !tagged ||
-      releaseRepository(metadata) !== pin.source.repository) throw new Error('pinned kit identity mismatch');
+  let tagged = pin.source.channel === LOCAL_CHANNEL && pin.snapshot.tag === localTag(pin.snapshot.id);
+  // A pin that names a repository holds a packed installer; its package.json must still name the same source.
+  if (pin.source.repository) {
+    let metadata;
+    try { metadata = JSON.parse(fs.readFileSync(path.join(pkg, 'package.json'), 'utf8')); }
+    catch { throw new Error('invalid pinned kit metadata'); }
+    if (pin.source.channel !== LOCAL_CHANNEL) tagged = `v${metadata.version}` === pin.snapshot.tag;
+    if (releaseRepository(metadata) !== pin.source.repository) tagged = false;
+  }
+  if (!declaresKit(pkg, pin.source.name) || !tagged) throw new Error('pinned kit identity mismatch');
   return { pkg, snapshot: pin.snapshot, cleanup() {} };
 }
 module.exports = { kitSnapshot, pinnedSnapshot };
