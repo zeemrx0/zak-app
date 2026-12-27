@@ -23,12 +23,12 @@ If no beta release is available, installation stops instead of using a stable re
 ## 2. Manage kits
 
 ```sh
-zak kit source add ./z-agent-kit/kits/general ./z-agent-kit/kits/unity
+zak kit source add ./z-agent-kit/kits/general ./z-agent-kit/kits/game-dev
 zak kit source list
 zak kit install --source general --target claude,codex
 zak kit update --source general --target claude,codex
-zak kit check --source unity --target claude,codex
-zak kit uninstall --source unity --target claude,codex
+zak kit check --source game-dev --target claude,codex
+zak kit uninstall --source game-dev --target claude,codex
 ```
 
 `zak update` is an alias for `zak kit update`. Both commands accept the same

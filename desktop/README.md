@@ -208,9 +208,10 @@ The Kit Sources page lists each registered kit folder with its kit, source, vers
 | `node templates.cjs list`, `get`, `save` and `reset` (JSON on stdin, one JSON object on stdout) | Templates. The installed Unity helper supplies all defaults and validation when present. Otherwise the app uses the bundled Git helper. |
 
 The four files in [src-tauri/git-templates/](src-tauri/git-templates/) are byte-for-byte copies of the
-Git assets in `z-agent-kit/kits/unity/agents/skills/z-unity-setup/assets/` at `e55ced61`. When refreshing
-them, compare the bundled helper's ownership markers and merge rules with the skill's `git-files.cjs`
-and `merge-setup.cjs`. The desktop build requires no kit checkout.
+Git assets in `z-agent-kit/kits/unity/agents/skills/z-unity-setup/assets/` at `e55ced61`. The kit has since
+removed that folder, so compare through the kit's Git history at that commit. When refreshing them, compare
+the bundled helper's ownership markers and merge rules with the skill's `git-files.cjs` and
+`merge-setup.cjs`. The desktop build requires no kit checkout.
 
 For This Mac, the app reads `zak-lock-<source>.json` from `${CLAUDE_CONFIG_DIR:-~/.claude}` and the effective Codex home
 described under [Prerequisites](#prerequisites). Project locks live in `<project>/.claude` and `<project>/.codex`.

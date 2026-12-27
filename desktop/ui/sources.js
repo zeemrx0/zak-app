@@ -184,7 +184,7 @@
       if (st.message) body.append(zak.banner(st.message.kind, st.message.text));
       if (!st.sources.length) {
         return body.append(
-          el("div", { class: "empty" }, el("h2", { text: "No kit sources yet" }), el("p", { text: "Add one or more kit folders, for example kits/general and kits/unity in a clone of z-agent-kit." }), el("button", { class: "btn primary", type: "button", text: "Add Source…", on: { click: add } }))
+          el("div", { class: "empty" }, el("h2", { text: "No kit sources yet" }), el("p", { text: "Add one or more kit folders, for example kits/general and kits/game-dev in a clone of z-agent-kit." }), el("button", { class: "btn primary", type: "button", text: "Add Source…", on: { click: add } }))
         );
       }
       const parent = commonParent(st.sources);
