@@ -132,8 +132,8 @@ temporary HOME.
 
 - Rust 1.77 or newer (`rustup`), and the Xcode command line tools on macOS.
 - `zak` installed (for example `~/.local/bin/zak`) and Node.js on the login-shell PATH.
-- For Agent Models: the updated delegation kit installed with the `z-delegation` skill, so `z-delegate.cjs` exists in
-  `~/.claude/skills/z-delegation/scripts/` or `${CODEX_HOME:-~/.codex}/skills/z-delegation/scripts/`.
+- For Agent Models: the updated delegation kit installed with the `z-delegate` skill, so `z-delegate.cjs` exists in
+  `~/.claude/skills/z-delegate/scripts/`, `~/.agents/skills/z-delegate/scripts/`, or `${CODEX_HOME:-~/.codex}/skills/z-delegate/scripts/`. Legacy `z-delegation` skill paths are also supported.
 - For Folder layout and Fork settings, install `z-unity-setup` for Claude Code or Codex on This Mac.
   The app looks for `skills/z-unity-setup/scripts/templates.cjs` under `${CLAUDE_CONFIG_DIR:-~/.claude}`
   and then the effective Codex home. All templates require Node.js.

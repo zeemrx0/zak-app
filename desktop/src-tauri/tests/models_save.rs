@@ -4,7 +4,7 @@ use zak_desktop_lib::{settings::Runner, tools};
 
 fn helper(config: &Path) -> Option<(PathBuf, PathBuf)> {
     let Some(node) = tools::find_node() else { eprintln!("skipped: node is not available"); return None; };
-    let sibling = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../z-agent-kit/kits/delegation/agents/skills/z-delegation/scripts/z-delegate.cjs");
+    let sibling = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../z-agent-kit/kits/delegation/agents/skills/z-delegate/scripts/z-delegate.cjs");
     let candidates = [std::env::var_os("ZAK_DELEGATE_HELPER").map(PathBuf::from), Some(sibling), tools::find_z_delegate()];
     for script in candidates.into_iter().flatten().filter(|p| p.is_file()) {
         let runner = Runner::new(node.clone(), script.clone(), vec![("Z_AGENTS_CONFIG".into(), config.to_string_lossy().into_owned()), ("Z_AGENTS_PROFILE".into(), "".into())]);

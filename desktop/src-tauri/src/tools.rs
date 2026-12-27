@@ -185,7 +185,8 @@ pub fn find_node() -> Option<PathBuf> {
     find_in_path("node", child_path())
 }
 
-const Z_DELEGATE_REL: &str = "skills/z-delegation/scripts/z-delegate.cjs";
+const Z_DELEGATE_REL: &str = "skills/z-delegate/scripts/z-delegate.cjs";
+const Z_DELEGATE_LEGACY_REL: &str = "skills/z-delegation/scripts/z-delegate.cjs";
 const TEMPLATES_REL: &str = "skills/z-unity-setup/scripts/templates.cjs";
 
 /// Locations searched for a kit script at `rel`, in order: Claude Code (`CLAUDE_CONFIG_DIR` or `~/.claude`),
@@ -205,11 +206,18 @@ fn find_script(rel: &str) -> Option<PathBuf> {
 
 /// Locations searched for `z-delegate.cjs`.
 pub fn z_delegate_candidates(home: &Path, claude_dir: Option<&Path>, codex_dir: Option<&Path>) -> Vec<PathBuf> {
-    script_candidates(Z_DELEGATE_REL, home, claude_dir, codex_dir)
+    let mut candidates = script_candidates(Z_DELEGATE_REL, home, claude_dir, codex_dir);
+    candidates.insert(1, home.join(".agents").join(Z_DELEGATE_REL));
+    candidates.extend(script_candidates(Z_DELEGATE_LEGACY_REL, home, claude_dir, codex_dir));
+    candidates.push(home.join(".agents").join(Z_DELEGATE_LEGACY_REL));
+    candidates
 }
 
 pub fn find_z_delegate() -> Option<PathBuf> {
-    find_script(Z_DELEGATE_REL)
+    let home = home_dir()?;
+    let claude = env_value("CLAUDE_CONFIG_DIR").map(PathBuf::from);
+    let codex = env_value("CODEX_HOME").map(PathBuf::from);
+    z_delegate_candidates(&home, claude.as_deref(), codex.as_deref()).into_iter().find(|p| p.is_file())
 }
 
 /// Locations searched for the `z-unity-setup` `templates.cjs` helper.
@@ -321,8 +329,12 @@ mod tests {
     #[test]
     fn candidates_prefer_claude_then_codex_dirs() {
         let c = z_delegate_candidates(Path::new("/h"), Some(Path::new("/cc")), Some(Path::new("/cx")));
-        assert_eq!(c[0], Path::new("/cc/skills/z-delegation/scripts/z-delegate.cjs"));
-        assert_eq!(c[1], Path::new("/cx/skills/z-delegation/scripts/z-delegate.cjs"));
+        assert_eq!(c[0], Path::new("/cc/skills/z-delegate/scripts/z-delegate.cjs"));
+        assert_eq!(c[1], Path::new("/h/.agents/skills/z-delegate/scripts/z-delegate.cjs"));
+        assert_eq!(c[2], Path::new("/cx/skills/z-delegate/scripts/z-delegate.cjs"));
+        assert_eq!(c[3], Path::new("/cc/skills/z-delegation/scripts/z-delegate.cjs"));
+        assert_eq!(c[4], Path::new("/cx/skills/z-delegation/scripts/z-delegate.cjs"));
+        assert_eq!(c[5], Path::new("/h/.agents/skills/z-delegation/scripts/z-delegate.cjs"));
     }
 
     #[test]
@@ -335,8 +347,9 @@ mod tests {
     #[test]
     fn candidates_default_dirs() {
         let c = z_delegate_candidates(Path::new("/h"), None, None);
-        assert_eq!(c[0], Path::new("/h/.claude/skills/z-delegation/scripts/z-delegate.cjs"));
-        assert_eq!(c[1], Path::new("/h/.codex/skills/z-delegation/scripts/z-delegate.cjs"));
+        assert_eq!(c[0], Path::new("/h/.claude/skills/z-delegate/scripts/z-delegate.cjs"));
+        assert_eq!(c[1], Path::new("/h/.agents/skills/z-delegate/scripts/z-delegate.cjs"));
+        assert_eq!(c[2], Path::new("/h/.codex/skills/z-delegate/scripts/z-delegate.cjs"));
     }
 
     #[test]

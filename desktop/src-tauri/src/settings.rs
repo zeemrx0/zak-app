@@ -27,7 +27,7 @@ impl Runner {
     /// Finds `node` and the installed `z-delegate.cjs`.
     pub fn discover() -> Result<Runner, String> {
         let node = tools::find_node().ok_or("node not found in your login-shell PATH")?;
-        let script = tools::find_z_delegate().ok_or("z-delegate.cjs not found; install the kit with the z-delegation skill")?;
+        let script = tools::find_z_delegate().ok_or("z-delegate.cjs not found; install the kit with the z-delegate skill")?;
         Ok(Runner::new(node, script, Vec::new()))
     }
 
