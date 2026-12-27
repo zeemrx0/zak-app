@@ -8,6 +8,8 @@ use tauri::{
 use tauri_plugin_dialog::DialogExt;
 
 const TRAY: &str = "profiles";
+/// The app menu item on Cmd+Q. The tray handler below receives app menu events too.
+pub const CLOSE_ID: &str = "close-to-menu-bar";
 
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     let menu = Menu::new(app)?;
@@ -23,6 +25,7 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
                 "refresh" => refresh(app.clone()),
                 "open" => open(app),
                 "quit" => app.exit(0),
+                CLOSE_ID => hide(app),
                 _ => {
                     if let Some(name) = id.strip_prefix("profile:") {
                         switch(app.clone(), name.to_owned());
@@ -35,12 +38,23 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
+// The Dock icon and the Cmd+Tab entry exist only while the window is shown.
 pub fn open(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
     }
+}
+
+pub fn hide(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.hide();
+    }
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 }
 
 fn show_error(app: &AppHandle, error: &str) {

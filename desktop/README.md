@@ -48,8 +48,9 @@ paths and agents configuration.
   after changing profiles outside the app. If the menu says **Profiles unavailable**, choose **Refresh
   Profiles** to retry and see any error. The editor keeps your viewed profile and any unsaved draft.
   Use **Revert** to discard that draft and reload the saved configuration. An override from `Z_AGENTS_PROFILE`
-  still controls the effective profile while it is set. The menu stays available when you close the app
-  window. Use it to reopen zAgentKit or quit the app.
+  still controls the effective profile while it is set. Closing the app window or pressing ⌘Q keeps the app
+  running in the menu bar. The app appears in ⌘Tab and the Dock only while its window is open. Use the menu to
+  reopen zAgentKit. **Quit zAgentKit** in this menu really quits the app.
 - **Agent Models.** The profile switcher chooses what you edit. The title shows the saved active profile,
   any different effective profile and a pending activation. A nonempty `Z_AGENTS_PROFILE` overrides the saved
   selection in v2. Open the switcher and use a profile row’s ellipsis menu to rename, duplicate, delete,

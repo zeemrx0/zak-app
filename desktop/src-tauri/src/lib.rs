@@ -11,6 +11,8 @@ pub mod tools;
 use serde_json::Value;
 use settings::Runner;
 use std::path::PathBuf;
+#[cfg(target_os = "macos")]
+use tauri::menu::{Menu, MenuItem};
 use tauri::{AppHandle, Manager};
 
 async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
@@ -132,19 +134,37 @@ async fn templates_reset(app: AppHandle, name: String, base_hash: Option<String>
     blocking(move || templates::Runner::discover(&app)?.reset(&name, base_hash.as_deref())).await
 }
 
-pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_dialog::init())
-        .setup(|app| {
-            #[cfg(target_os = "macos")]
-            app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-
-            Ok(profile_menu::setup(app.handle())?)
+/// The default menu, except that Cmd+Q closes to the menu bar: the predefined Quit ends the process.
+#[cfg(target_os = "macos")]
+fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
+    let menu = Menu::default(app)?;
+    // The app submenu is first. A Tauri upgrade that changes this fails loudly at launch.
+    let items = menu.items()?;
+    let submenu = items.first().and_then(|item| item.as_submenu()).expect("the default menu has an app submenu");
+    let quit_at = submenu
+        .items()?
+        .iter()
+        .position(|item| {
+            item.as_predefined_menuitem().and_then(|p| p.text().ok()).is_some_and(|text| text.starts_with("Quit"))
         })
+        .expect("the default app submenu has a Quit item");
+    submenu.remove_at(quit_at)?;
+    let close = MenuItem::with_id(app, profile_menu::CLOSE_ID, "Close to Menu Bar", true, Some("Cmd+Q"))?;
+    submenu.insert(&close, quit_at)?;
+    Ok(menu)
+}
+
+pub fn run() {
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(app_menu);
+    builder
+        .plugin(tauri_plugin_dialog::init())
+        .setup(|app| Ok(profile_menu::setup(app.handle())?))
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
-                let _ = window.hide();
+                profile_menu::hide(window.app_handle());
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -173,8 +193,6 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {
                 profile_menu::open(app);
-                // Launch Services can restore the Dock icon when it reopens the app.
-                let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             }
             #[cfg(not(target_os = "macos"))]
             let _ = (app, event);
