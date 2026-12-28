@@ -1,5 +1,13 @@
 "use strict";
 
+function modelLabel(id, automatic) {
+  const choice = automatic?.[id];
+  if (!choice) return id;
+  const family = id === "openai-codex/auto" ? "GPT" : id.split("/")[1].replace(/^auto-/, "").replace(/^./, c => c.toUpperCase());
+  const target = choice.model ? `${choice.model.split("/")[1]} (${choice.source === "pin" ? "pinned" : "latest"})` : "Model unavailable";
+  return `Auto ${family} · ${target}`;
+}
+
 function sortModelIds(ids) {
   const priority = new Map([["anthropic", 0], ["openai-codex", 1]]);
   return [...new Set(ids)].sort((a, b) => {
@@ -33,7 +41,7 @@ function filterPickerChoices(choices, query, searchGroups) {
     : label.toLowerCase() === term);
 }
 
-function createModelPicker(zak, CUSTOM) {
+function createModelPicker(zak, CUSTOM, modelLabel = value => value) {
   const { el, icon } = zak;
   // Only one model or inheritance field can have an open popup.
   let closePicker = null;
@@ -42,7 +50,7 @@ function createModelPicker(zak, CUSTOM) {
     const choices = () => sortModelIds(ids).map(value => {
       const provider = value.split("/")[0];
       const group = provider === "anthropic" ? "Claude" : provider === "openai-codex" ? "Codex" : provider;
-      return { value, label: value, group };
+      return { value, label: modelLabel(value), group };
     });
     return pickerButton({ choices, selected, label, key, onPick, custom });
   }
@@ -51,7 +59,7 @@ function createModelPicker(zak, CUSTOM) {
     return pickerButton({ choices, selected, label: "Inherit", key: "inherit", onPick, inherit: true });
   }
   function pickerButton({ choices, selected, label, key, onPick, custom, inherit }) {
-    const display = selected || (inherit ? "None" : "Add model…");
+    const display = selected ? (inherit ? selected : modelLabel(selected)) : (inherit ? "None" : "Add model…");
     const button = el("button", { type: "button", class: "field model-trigger" + (inherit ? " inherit-trigger" : selected ? " mono" : ""),
       "aria-label": inherit ? `${label}: ${display}` : label, "aria-haspopup": "listbox", "aria-expanded": "false",
       "data-key": key, title: selected || null }, el("span", { text: display }), icon("chevron"));
@@ -180,4 +188,4 @@ function createModelPicker(zak, CUSTOM) {
   return { modelPicker, inheritPicker, close() { if (closePicker) closePicker(); } };
 }
 
-if (typeof module !== "undefined") module.exports = { sortModelIds, inheritChoices, filterPickerChoices };
+if (typeof module !== "undefined") module.exports = { modelLabel, sortModelIds, inheritChoices, filterPickerChoices };

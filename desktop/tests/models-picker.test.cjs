@@ -1,6 +1,20 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { sortModelIds, inheritChoices, filterPickerChoices } = require('../ui/models-picker.js');
+const { modelLabel, sortModelIds, inheritChoices, filterPickerChoices } = require('../ui/models-picker.js');
+
+test('Auto labels show the resolved ID and source while fixed IDs keep their labels', () => {
+  const automatic = {
+    'anthropic/sonnet': { model: 'anthropic/claude-sonnet-5-5', source: 'pin' },
+    'openai-codex/auto': { model: 'openai-codex/gpt-6-astra', source: 'latest' },
+    'openai-codex/auto-luna': { model: 'openai-codex/gpt-6-luna', source: 'latest' },
+    'anthropic/opus': { model: null, source: 'pin' },
+  };
+  assert.equal(modelLabel('anthropic/sonnet', automatic), 'Auto Sonnet · claude-sonnet-5-5 (pinned)');
+  assert.equal(modelLabel('openai-codex/auto', automatic), 'Auto GPT · gpt-6-astra (latest)');
+  assert.equal(modelLabel('openai-codex/auto-luna', automatic), 'Auto Luna · gpt-6-luna (latest)');
+  assert.equal(modelLabel('anthropic/opus', automatic), 'Auto Opus · Model unavailable');
+  assert.equal(modelLabel('anthropic/claude-sonnet-5-6', automatic), 'anthropic/claude-sonnet-5-6');
+});
 
 test('prioritizes Claude and Codex providers while sorting models within groups', () => {
   const ids = ['grok-build/z', 'openai-codex/z', 'agy/z', 'anthropic/z', 'grok-build/a', 'openai-codex/a', 'agy/a', 'anthropic/a', 'anthropic/a'];

@@ -73,6 +73,7 @@ if (typeof zak !== "undefined") (function () {
   const changedNames = () => M.names.filter((n) => !same(M.rows[n], M.orig[n]));
 
   const effective = (name) => modelDraft.effectiveChain(M.rows, name);
+  const displayModel = (id) => modelLabel(id, M.data?.automatic);
 
   function sourceText(name) {
     const labels = [...new Set((M.sources[name] || ["config"]).map((s) => SOURCE_LABELS[s] || s))];
@@ -248,8 +249,13 @@ if (typeof zak !== "undefined") (function () {
         paintBanner(); return;
       }
       M.previewOk = true; M.previewRevision = revision; M.candidate = r.body.config; M.changes = r.body.changes; M.chains = r.body.chains || {}; M.chainError = null;
+      const modelNotesChanged = r.body.automatic && JSON.stringify(M.data.automatic) !== JSON.stringify(r.body.automatic);
+      if (r.body.automatic) M.data.automatic = r.body.automatic;
       setRows(M.candidate);
-      if (ui && ui.root.isConnected) { M.names.forEach(paintRow); paintToolbar(); }
+      if (ui && ui.root.isConnected) {
+        M.names.forEach(paintRow); paintToolbar();
+        if (modelNotesChanged) paintInspector();
+      }
     } catch (e) {
       if (seq !== M.previewSeq || !modelDraft.current({ revision: M.revision, profile: M.profile, hash: M.data.hash }, { revision, profile, hash: baseHash })) return;
       M.chainError = errText(e);
@@ -277,10 +283,11 @@ if (typeof zak !== "undefined") (function () {
     list.forEach((e, i) => {
       const v = verdicts.get(e.id);
       const bad = !!v && !v.ok;
-      const text = `${e.id} · ${effort(M.rows, name, e)}`;
+      const label = displayModel(e.id);
+      const text = `${label} · ${effort(M.rows, name, e)}`;
       const line = el("div", { class: "chain-line" + (bad ? " bad" : ""), title: bad ? `${text}\n${(v.reasons || []).join("\n")}` : text },
         list.length > 1 ? el("span", { class: "chain-index", text: String(i + 1) }) : null,
-        el("span", { class: "chain-model", text: e.id }),
+        el("span", { class: "chain-model", text: label }),
         el("span", { class: "model-effort", text: effort(M.rows, name, e) }));
       if (e.id === r.active) line.append(el("span", { class: "active-badge", text: "active", title: "Active model: the router starts here" }));
       wrap.append(line);
@@ -348,7 +355,8 @@ if (typeof zak !== "undefined") (function () {
     ui.rowRefs = {};
     const names = visibleNames();
     ui.table.querySelectorAll("tbody").forEach(body => body.remove());
-    const searchTerms = Object.fromEntries(names.map(n => [n, [M.rows[n].inherit, ...(effective(n).model || []).map(m => m.id)]]));
+    const searchTerms = Object.fromEntries(names.map(n => [n, [M.rows[n].inherit,
+      ...(effective(n).model || []).flatMap(m => [m.id, M.data.automatic?.[m.id]?.model || ""])]]));
     const groups = modelDraft.groupRows(names, M.candidate.groups, Object.fromEntries(names.map(n => [n, !isEmpty(M.rows[n])])), M.q.trim(), M.filter, M.groupFilter, searchTerms);
     const matches = groups.flatMap(group => group.visible);
     const visible = groups.flatMap(group => M.collapsed[group.id] ? [] : group.visible);
@@ -417,7 +425,7 @@ if (typeof zak !== "undefined") (function () {
     ui.inspector.classList.toggle("outside-filter", !!M.sel && !matches.includes(M.sel));
   }
 
-  const picker = createModelPicker(zak, CUSTOM);
+  const picker = createModelPicker(zak, CUSTOM, displayModel);
   const modelPicker = picker.modelPicker;
 
   // ---- inspector ----
@@ -517,7 +525,7 @@ if (typeof zak !== "undefined") (function () {
     const customRow = el("div", { class: "inline", hidden: true }, free, el("button", { class: "btn", type: "button", text: "Add", on: { click: addFree } }));
     box.append(el("div", { class: "inspector-section" }, el("h3", { text: "Model chain" }), chainActions));
     if (r.inherit) {
-      const text = (eff.model || []).map((e) => `${e.id} · ${effort(M.rows, name, e)}`).join(", ");
+      const text = (eff.model || []).map((e) => `${displayModel(e.id)} · ${effort(M.rows, name, e)}`).join(", ");
       box.append(el("p", { class: "muted small", text: modelDraft.inheritNote(name, !!r.model.length, eff.modelFrom, text) }));
     } else box.append(r.model.length ? chain : el("p", { class: "muted small", text: "No model set." }), pick, customRow, err);
 
@@ -526,7 +534,7 @@ if (typeof zak !== "undefined") (function () {
     // A pin left over from a replaced own chain is ignored by the router, so it shows as Automatic.
     const pin = r.model.length && eff.modelFrom !== name && !chainIds.includes(r.active) ? "" : r.active;
     const activeIds = pin && !chainIds.includes(pin) ? [...chainIds, pin] : chainIds;
-    const activeSel = el("select", { class: "field", id: "ins-active", "data-key": "active" }, el("option", { value: "", text: "Automatic (first usable)" }), ...activeIds.map((x) => el("option", { value: x, text: x })));
+    const activeSel = el("select", { class: "field", id: "ins-active", "data-key": "active" }, el("option", { value: "", text: "Automatic (first usable)" }), ...activeIds.map((x) => el("option", { value: x, text: displayModel(x) })));
     activeSel.value = pin;
     activeSel.addEventListener("change", () => edit(name, row => (row.active = activeSel.value), "active"));
     box.append(el("h3", {}, el("label", { for: "ins-active", text: "Active model" })), activeSel);
@@ -774,6 +782,97 @@ if (typeof zak !== "undefined") (function () {
     zak.sheet({ title: `Set model chain · ${group.name}`, content, confirm: { label: "Preview" }, onConfirm: c => { if (!model.length) { c.setStatus("Add a model.", "error"); return { stay: true }; } const op = modelDraft.groupOp(M.profile, group.id, members, model); setTimeout(() => previewBulk(op, el("div"), "Review group chain"), 0); } });
   }
 
+  function openModelPins() {
+    if (!canOpenSheet(ui)) return;
+    const rows = (M.data.models || []).filter(id => M.data.automatic?.[id]).map((id, index) => {
+      const label = displayModel(id).split(" · ")[0];
+      const [provider, family] = id.split("/");
+      const prefix = provider === "anthropic" ? `claude-${family}-` : "gpt-";
+      const listId = `model-pin-options-${index}`;
+      const input = el("input", { class: "field mono", type: "text", list: listId, "aria-label": `${label} pin`,
+        placeholder: "Catalog default", autocomplete: "off", spellcheck: "false", disabled: true });
+      const options = el("datalist", { id: listId }, ...(M.data.models || [])
+        .filter(model => model.startsWith(`${provider}/${prefix}`) &&
+          (!family.startsWith("auto-") || model.endsWith(family.slice(4))))
+        .map(model => el("option", { value: model.split("/")[1] })));
+      const current = el("td", { class: "pin-current", text: "Loading…" });
+      const note = el("p", { class: "small muted", hidden: true });
+      const row = el("tr", {}, el("th", { scope: "row", text: label }), current, el("td", {}, input, options, note));
+      return { id, input, current, note, row, pin: null };
+    });
+    const table = el("table", { class: "table pin-table" },
+      el("thead", {}, el("tr", {}, ...["Auto model", "Current model", "Pin"].map(text => el("th", { scope: "col", text })))),
+      el("tbody", {}, ...rows.map(row => row.row)));
+    const paths = el("p", { class: "small muted mono pin-paths" });
+    const content = el("div", { class: "plan" }, table,
+      el("p", { class: "small muted", text: "Pins apply across all profiles. Clear a pin to follow the host default or catalog." }), paths);
+    const sheet = zak.sheet({ title: "Model Pins", content, confirm: { label: "Save Changes", disabled: true }, onConfirm: save });
+
+    function changes() {
+      return rows.filter(({ pin, input }) => pin && !pin.override && input.value.trim() !== pin.value);
+    }
+
+    function confirm() {
+      sheet.setConfirm({ label: "Save Changes", disabled: !changes().length });
+    }
+
+    async function loadPins(message, pending = new Map()) {
+      for (const row of rows) { row.pin = null; row.input.disabled = true; }
+      confirm();
+      sheet.setStatus("Loading pins…");
+      try {
+        const res = await invoke("models_preview", { request: { apiVersion: 2, modelPins: true } });
+        if (!content.isConnected) return;
+        if (res.status !== 200) throw new Error(res.body.errors?.join("\n") || res.body.error || "Could not load the pins.");
+        const files = new Set();
+        for (const row of rows) {
+          const pin = res.body.pins[row.id], choice = res.body.automatic[row.id];
+          const target = choice?.model?.split("/")[1];
+          const source = pin?.override ? "Environment" : choice?.origin === "codex" ? "Codex default" : choice?.source === "pin" ? "Pinned" : "Latest";
+          row.current.replaceChildren(el("span", { class: "mono", text: target || "Unavailable" }),
+            target ? el("div", { class: "small muted", text: source }) : null);
+          row.pin = pin?.status === 200 ? pin : null;
+          row.input.disabled = !row.pin || row.pin.override;
+          row.input.value = row.pin ? pending.get(row.id) ?? row.pin.value : "";
+          row.input.placeholder = choice?.origin === "codex" ? "Follow Codex" : "Catalog default";
+          row.input.title = row.pin?.path || "";
+          if (row.pin) files.add(row.pin.path);
+          row.note.textContent = pin?.override ? `Set by ${pin.key}` : row.pin ? "" : pin?.errors?.join(" ") || "Pin unavailable.";
+          row.note.hidden = !row.note.textContent;
+        }
+        paths.replaceChildren(...[...files].map(text => el("span", { text })));
+        sheet.setStatus(message || "", message ? "error" : "");
+        confirm();
+      } catch (error) {
+        if (content.isConnected) sheet.setStatus(errText(error), "error");
+      }
+    }
+
+    async function save() {
+      const edits = changes().map(({ id, input, pin }) => ({
+        modelPin: id, value: input.value.trim(), baseHash: pin.hash, destination: pin.destination,
+      }));
+      if (!edits.length) return { stay: true };
+      for (const row of rows) row.input.disabled = true;
+      try {
+        const res = await invoke("models_save", { request: { apiVersion: 2, modelPins: edits } });
+        if (res.status === 409) {
+          await loadPins(res.body.error, new Map(edits.map(edit => [edit.modelPin, edit.value])));
+          return { stay: true };
+        }
+        if (res.status !== 200) throw new Error(res.body.errors?.join("\n") || res.body.error || "Could not save the pins.");
+        M.data.automatic = res.body.automatic;
+        paintPage();
+        if (!M.invalidEdit) runPreview();
+      } finally {
+        for (const row of rows) row.input.disabled = !row.pin || row.pin.override;
+      }
+    }
+
+    for (const { input } of rows) input.addEventListener("input", confirm);
+    loadPins();
+  }
+
   // ---- toolbar, banner, save ----
   function paintToolbar() {
     if (!ui) return;
@@ -794,6 +893,8 @@ if (typeof zak !== "undefined") (function () {
       ui.groupFilter.replaceChildren(el("option", { value: "", text: "All groups" }), ...(config?.groups?.items || []).map(g => el("option", { value: g.id, text: g.name })));
       ui.groupFilter.value = M.groupFilter;
       ui.groupMenu.disabled = ui.profile.disabled;
+      ui.pins.hidden = !config || !M.data?.pinEditing;
+      ui.pins.disabled = M.saving;
     }
     ui.revert.hidden = !n && !M.invalidEdit;
     ui.revert.disabled = M.saving;
@@ -1132,11 +1233,12 @@ if (typeof zak !== "undefined") (function () {
     const profileWrap = el("div", { class: "profile-controls" }, el("span", { class: "muted small", text: "Profile" }),
       el("div", { class: "menu-wrap profile-wrap" }, profile));
     const groupMenu = el("button", { class: "btn", type: "button", title: "Manage Groups", "aria-label": "Manage Groups", on: { click: () => manageGroups("manage") } }, icon("folder"), "Groups…");
+    const pins = el("button", { class: "btn", type: "button", text: "Model Pins…", on: { click: openModelPins } });
     const revertBtn = el("button", { class: "btn", type: "button", text: "Revert All", on: { click: revert } });
     const saveBtn = el("button", { class: "btn", "data-review": true, type: "button", text: "Review Changes…", on: { click: openSave } });
     const matches = el("span", { class: "small muted num", role: "status" });
     const filters = el("div", { class: "model-filters" }, el("span", { class: "search-wrap" }, icon("search"), search), groupFilter, seg);
-    const listHead = el("div", { class: "model-list-head" }, matches, groupMenu);
+    const listHead = el("div", { class: "model-list-head" }, matches, el("div", { class: "inline" }, pins, groupMenu));
     const tbody = el("tbody");
     const emptyEl = el("p", { class: "table-empty", hidden: true });
     const headers = [["agent", "Agent"], ["inherit", "Inherits"], ["model", "Model chain"]].map(([key, label]) => {
@@ -1183,7 +1285,7 @@ if (typeof zak !== "undefined") (function () {
       ),
       el("div", { class: "models-body" }, state, main, inspector, resizer)
     );
-    ui = { root: container, resizer, search, matches, profile, profileWrap, groupFilter, groupMenu, segButtons, revert: revertBtn, save: saveBtn, table, profileStatus, empty: emptyEl, banner, main, inspector, state, rowRefs: {} };
+    ui = { root: container, resizer, search, matches, profile, profileWrap, groupFilter, groupMenu, pins, segButtons, revert: revertBtn, save: saveBtn, table, profileStatus, empty: emptyEl, banner, main, inspector, state, rowRefs: {} };
     const constrainPanes = () => {
       if (!container.isConnected) return;
       const root = document.documentElement;

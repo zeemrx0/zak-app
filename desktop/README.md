@@ -61,6 +61,15 @@ paths and agents configuration.
   kept, and you can edit it after you set Inherit to **None**. Use **Groups…** to manage shared groups, or a
   group’s menu to change the chain for all members that do not inherit, including hidden ones. Groups have no
   effect on resolution.
+  Pick **Auto Sonnet**, **Auto Opus**, **Auto Haiku**, or **Auto Fable** to follow the corresponding
+  Claude Code `ANTHROPIC_DEFAULT_<FAMILY>_MODEL` pin. Choose **Auto Astra**, **Auto Sol**, **Auto Terra**,
+  or **Auto Luna** to stay on one GPT tier. A GPT tier uses its own pin, a matching Codex user `model`,
+  or the first available model of that tier in the local catalog, in that order.
+  The picker and agent list show the resolved model ID and whether it is pinned. Use **Replace Model**
+  in the profile menu to switch a versioned entry to Auto across that profile.
+  Open **Model Pins…** to view current models and edit several pins in one table. Enter model IDs
+  or clear fields to follow host or catalog defaults, then select **Save Changes**. Pins apply across all profiles.
+  The table shows the host settings files and marks rows controlled by a Claude shell environment override.
   **Review N Changes…** opens a before-and-after comparison across profiles, including changes to profiles
   and groups. Only Save writes these changes. Update the delegation kit to use the v2 editor.
 

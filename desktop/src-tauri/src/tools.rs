@@ -19,7 +19,11 @@ pub fn home_dir() -> Option<PathBuf> {
 
 /// Variables that decide where kit and delegation files live. A Finder or Dock launch does not export them, so
 /// they are read from the login shell once, the same way as `PATH`.
-pub const LOGIN_ENV_KEYS: &[&str] = &["CLAUDE_CONFIG_DIR", "CODEX_HOME", "Z_AGENTS_CONFIG", "Z_AGENTS_PROFILE", "Z_TEMPLATES_DIR"];
+pub const LOGIN_ENV_KEYS: &[&str] = &[
+    "CLAUDE_CONFIG_DIR", "CODEX_HOME", "Z_AGENTS_CONFIG", "Z_AGENTS_PROFILE", "Z_TEMPLATES_DIR",
+    "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+    "ANTHROPIC_DEFAULT_FABLE_MODEL",
+];
 const MARKER: &str = "ZAK_LOGIN_ENV";
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
