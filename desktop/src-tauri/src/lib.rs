@@ -3,6 +3,8 @@
 pub mod cli_install;
 pub mod installs;
 pub mod kit;
+#[cfg(target_os = "macos")]
+mod login_item;
 mod profile_menu;
 pub mod settings;
 pub mod templates;

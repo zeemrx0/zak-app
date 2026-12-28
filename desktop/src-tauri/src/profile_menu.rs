@@ -12,6 +12,20 @@ const TRAY: &str = "profiles";
 pub const CLOSE_ID: &str = "close-to-menu-bar";
 
 pub fn setup(app: &AppHandle) -> tauri::Result<()> {
+    #[cfg(target_os = "macos")]
+    let enabled = crate::login_item::enabled().unwrap_or(false);
+    #[cfg(target_os = "macos")]
+    app.manage(LoginMenuItem(
+        CheckMenuItem::with_id(
+            app,
+            "open-at-login",
+            "Open at Login",
+            true,
+            enabled,
+            None::<&str>,
+        )?,
+        std::sync::Mutex::new(enabled),
+    ));
     let menu = Menu::new(app)?;
     append_actions(app, &menu)?;
     TrayIconBuilder::with_id(TRAY)
@@ -23,6 +37,8 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
             let id = event.id().as_ref();
             match id {
                 "refresh" => refresh(app.clone()),
+                #[cfg(target_os = "macos")]
+                "open-at-login" => toggle_login_item(app),
                 "open" => open(app),
                 "quit" => app.exit(0),
                 CLOSE_ID => hide(app),
@@ -34,6 +50,16 @@ pub fn setup(app: &AppHandle) -> tauri::Result<()> {
             }
         })
         .build(app)?;
+    #[cfg(target_os = "macos")]
+    {
+        if let Err(error) = crate::login_item::observe(app) {
+            app.dialog()
+                .message(error)
+                .title("Open at Login")
+                .show(|_| {});
+        }
+        refresh_login_item(app);
+    }
     refresh_inner(app.clone(), false);
     Ok(())
 }
@@ -157,7 +183,53 @@ fn append_profiles(app: &AppHandle, menu: &Menu<tauri::Wry>, state: &Value) -> t
     Ok(())
 }
 
+#[cfg(target_os = "macos")]
+struct LoginMenuItem(CheckMenuItem<tauri::Wry>, std::sync::Mutex<bool>);
+
+#[cfg(target_os = "macos")]
+pub(crate) fn refresh_login_item(app: &AppHandle) {
+    let item = app.state::<LoginMenuItem>();
+    if let Ok(enabled) = crate::login_item::enabled() {
+        *item.1.lock().unwrap_or_else(|e| e.into_inner()) = enabled;
+        if let Err(error) = item.0.set_checked(enabled) {
+            eprintln!("Could not update Open at Login: {error}");
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn toggle_login_item(app: &AppHandle) {
+    let item = app.state::<LoginMenuItem>();
+    let result = crate::login_item::toggle();
+    let actual = crate::login_item::enabled();
+    let mut last = item.1.lock().unwrap_or_else(|e| e.into_inner());
+    if let Ok(enabled) = &actual {
+        *last = *enabled;
+    }
+    let update = item.0.set_checked(*last).map_err(|e| e.to_string());
+    let result = result
+        .and_then(|desired| {
+            actual.and_then(|actual| {
+                if desired == actual {
+                    Ok(())
+                } else {
+                    Err("macOS did not apply the login item change.".into())
+                }
+            })
+        })
+        .and(update);
+    drop(last);
+    if let Err(error) = result {
+        app.dialog()
+            .message(error)
+            .title("Open at Login")
+            .show(|_| {});
+    }
+}
+
 fn append_actions(app: &AppHandle, menu: &Menu<tauri::Wry>) -> tauri::Result<()> {
+    #[cfg(target_os = "macos")]
+    menu.append(&app.state::<LoginMenuItem>().0)?;
     for (id, label) in [
         ("refresh", "Refresh Profiles"),
         ("open", "Open zAgentKit"),
