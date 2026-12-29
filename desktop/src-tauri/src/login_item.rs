@@ -272,3 +272,41 @@ pub fn observe(app: &tauri::AppHandle) -> Result<(), String> {
         Ok(())
     }
 }
+
+// This must run while AppKit is still handling the initial open-application event.
+pub fn launched_at_login() -> bool {
+    use objc2::{msg_send, runtime::AnyObject};
+    use objc2_foundation::NSAppleEventManager;
+
+    let Some(event) = NSAppleEventManager::sharedAppleEventManager().currentAppleEvent() else {
+        return false;
+    };
+    unsafe {
+        let event_id: u32 = msg_send![&*event, eventID];
+        let property: *mut AnyObject =
+            msg_send![&*event, paramDescriptorForKeyword: u32::from_be_bytes(*b"prdt")];
+        let origin = (!property.is_null()).then(|| {
+            let value: u32 = msg_send![property, enumCodeValue];
+            value
+        });
+        is_login_launch(event_id, origin)
+    }
+}
+
+fn is_login_launch(event_id: u32, origin: Option<u32>) -> bool {
+    event_id == u32::from_be_bytes(*b"oapp") && origin == Some(u32::from_be_bytes(*b"lgit"))
+}
+
+#[cfg(test)]
+mod launch_tests {
+    use super::*;
+    #[test]
+    fn detects_only_the_login_open_application_event() {
+        let open = u32::from_be_bytes(*b"oapp");
+        let login = Some(u32::from_be_bytes(*b"lgit"));
+        assert!(is_login_launch(open, login));
+        assert!(!is_login_launch(open, None));
+        assert!(!is_login_launch(open, Some(u32::from_be_bytes(*b"svit"))));
+        assert!(!is_login_launch(u32::from_be_bytes(*b"rapp"), login));
+    }
+}

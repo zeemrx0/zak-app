@@ -11,6 +11,7 @@
     "windows": [
       {
         "label": "main",
+        "visible": false,
         "title": "zAgentKit",
         "width": 1224,
         "height": 918,

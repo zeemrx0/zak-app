@@ -51,6 +51,7 @@ paths and agents configuration.
   still controls the effective profile while it is set. Closing the app window or pressing ⌘Q keeps the app
   running in the menu bar. The app appears in ⌘Tab and the Dock only while its window is open. Use the menu to
   reopen zAgentKit. Use **Open at Login** in the menu to control the macOS login item for this app.
+  When macOS opens zAgentKit at login, it starts in the menu bar with no window. Manual launches open the window.
   **Quit zAgentKit** in this menu really quits the app.
 - **Agent Models.** The profile switcher chooses what you edit. The title shows the saved active profile,
   any different effective profile and a pending activation. A nonempty `Z_AGENTS_PROFILE` overrides the saved

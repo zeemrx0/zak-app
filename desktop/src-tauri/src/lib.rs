@@ -159,10 +159,24 @@ fn app_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
 pub fn run() {
     let builder = tauri::Builder::default();
     #[cfg(target_os = "macos")]
-    let builder = builder.menu(app_menu);
-    builder
+    let builder = builder.menu(app_menu).activate_ignoring_other_apps(false);
+    let app = builder
         .plugin(tauri_plugin_dialog::init())
-        .setup(|app| Ok(profile_menu::setup(app.handle())?))
+        .setup(|app| {
+            #[cfg(target_os = "macos")]
+            let show_window = !login_item::launched_at_login();
+            #[cfg(not(target_os = "macos"))]
+            let show_window = true;
+            profile_menu::setup(app.handle())?;
+            if show_window {
+                #[cfg(target_os = "macos")]
+                app.set_activation_policy(tauri::ActivationPolicy::Regular);
+                if let Some(window) = app.get_webview_window("main") {
+                    window.show()?;
+                }
+            }
+            Ok(())
+        })
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
@@ -190,8 +204,14 @@ pub fn run() {
             templates_reset
         ])
         .build(tauri::generate_context!())
-        .expect("error while building the zAgentKit app")
-        .run(|app, event| {
+        .expect("error while building the zAgentKit app");
+    #[cfg(target_os = "macos")]
+    let app = {
+        let mut app = app;
+        app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+        app
+    };
+    app.run(|app, event| {
             #[cfg(target_os = "macos")]
             if let tauri::RunEvent::Reopen { .. } = event {
                 profile_menu::open(app);
