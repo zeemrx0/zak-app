@@ -5,7 +5,7 @@ const path = require('node:path');
 const { fixture } = require('./helpers/resource-picker-sandbox.cjs');
 const { globalTarget } = require('../../src/kit-engine/global/global-targets');
 const skill = 'general/skills/z-ste';
-const other = 'general/skills/z-codebase-memory';
+const other = 'general/skills/z-sample-skill';
 const lockOf = (f, host) => path.join(f.project, '.' + host, 'zak-lock-z-agent-kit.json');
 const skillDir = (f, host) => path.join(f.project, host === 'codex' ? '.agents' : '.' + host, 'skills');
 for (const host of ['codex', 'claude']) {
@@ -16,7 +16,7 @@ for (const host of ['codex', 'claude']) {
     const lock = JSON.parse(fs.readFileSync(lockOf(f, host)));
     assert.deepEqual(lock.selectedResources, [skill]);
     assert.ok(fs.existsSync(path.join(skillDir(f, host), 'z-ste/SKILL.md')));
-    assert.equal(fs.existsSync(path.join(skillDir(f, host), 'z-codebase-memory')), false);
+    assert.equal(fs.existsSync(path.join(skillDir(f, host), 'z-sample-skill')), false);
     const before = fs.readFileSync(lockOf(f, host));
     assert.equal(f.invoke(['--target', host, '--check', '--json']).status, 0);
     assert.equal(f.invoke(['--target', host, '--update', '--json']).status, 0);

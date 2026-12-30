@@ -48,18 +48,18 @@ test("native projection preserves non-Markdown bytes and turns unknown reference
     const srcAbs = path.join(tmp, "bytes");
     const bytes = Buffer.from([0, 255, 128, 13, 10]);
     fs.writeFileSync(srcAbs, bytes);
-    source["skills/z-codebase-memory/example.bin"] = { srcAbs };
+    source["skills/z-sample-skill/example.bin"] = { srcAbs };
     for (const name of ["codex", "claude"]) {
       const { target, files } = projectHostPayload(source, name);
       assert.deepEqual(
-        files[`${target.skills}/z-codebase-memory/example.bin`].content,
+        files[`${target.skills}/z-sample-skill/example.bin`].content,
         bytes,
       );
     }
     fs.writeFileSync(srcAbs, "skill://z-not-installed");
-    source["skills/z-codebase-memory/broken.md"] = { srcAbs };
+    source["skills/z-sample-skill/broken.md"] = { srcAbs };
     const { target: codex, files: projected } = projectHostPayload(source, "codex");
-    assert.equal(projected[`${codex.skills}/z-codebase-memory/broken.md`].content.toString(),
+    assert.equal(projected[`${codex.skills}/z-sample-skill/broken.md`].content.toString(),
       "z-not-installed (only available when its kit is installed)");
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });

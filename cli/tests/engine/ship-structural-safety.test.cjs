@@ -46,7 +46,7 @@ test('refuses a redirected managed path before update or uninstall deletes outsi
 test('preserves a nonempty directory blocking a payload file, even with force', () => {
   const target = sandbox();
   try {
-    const blocker = installed(target, 'skills/z-codebase-memory/SKILL.md');
+    const blocker = installed(target, 'skills/z-sample-skill/SKILL.md');
     fs.mkdirSync(blocker, { recursive: true });
     const file = path.join(blocker, 'user-data.txt'), bytes = Buffer.from('irreplaceable');
     fs.writeFileSync(file, bytes);
@@ -61,7 +61,7 @@ test('rejects prior-lock descendants that redefine a desired file as a directory
   const target = sandbox();
   try {
     assert.equal(ship(target).code, 0);
-    const rel = 'skills/z-codebase-memory/SKILL.md';
+    const rel = 'skills/z-sample-skill/SKILL.md';
     const blocker = installed(target, rel);
     fs.unlinkSync(blocker);
     fs.mkdirSync(blocker);

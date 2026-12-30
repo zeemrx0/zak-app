@@ -8,7 +8,7 @@ const payload=require("../../src/kit-engine/core/install-payload");
 const {hashBytes}=require("../../src/kit-engine/core/install-lock");
 const KIT=path.join(__dirname,"fixtures/kits");
 test("available kits include general and Unity",()=>assert.deepEqual(payload.availableKits(KIT),["delegation","game-dev","general","luna","supercent","unity"]));
-test("general files are explicitly selected and tagged",()=>{const p=payload.computePayload(KIT,["general"]);assert.equal(p["AGENTS.md"],undefined);assert.equal(p["rules/z-decision-and-delegation.md"].kit,"general");assert.equal(p["skills/z-codebase-memory/SKILL.md"].kit,"general");});
+test("general files are explicitly selected and tagged",()=>{const p=payload.computePayload(KIT,["general"]);assert.equal(p["AGENTS.md"],undefined);assert.equal(p["rules/z-decision-and-delegation.md"].kit,"general");assert.equal(p["skills/z-sample-skill/SKILL.md"].kit,"general");});
 test("empty kit selection has no payload",()=>{const p=payload.computePayload(KIT);assert.deepEqual(Object.keys(p),[]);});
 test("kit payload preserves non-Markdown bytes and kit tags",()=>{const rel="skills/z-luna-build-check/scripts/luna-build-settings.cjs";const p=payload.kitFiles(KIT,"luna");const bytes=fs.readFileSync(path.join(KIT,"luna/agents",rel));assert.equal(p[rel].hash,"sha256:"+crypto.createHash("sha256").update(bytes).digest("hex"));assert.equal(p[rel].kit,"luna");});
 test("kit overlay destinations are install-relative",()=>{const p=payload.kitFiles(KIT,"supercent");assert.equal(p["rules/z-supercent.md"].kit,"supercent");});

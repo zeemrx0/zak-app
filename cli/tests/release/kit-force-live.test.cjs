@@ -28,7 +28,7 @@ test(`zak force policy restores and removes edited ${host} ${scope} files`, asyn
   const args = [scope === 'global' ? '-g' : project, '--target', host, '--kit', 'general', '--json'];
   const run = (operation, extra = []) => kitLifecycle(operation, [...args, ...extra], env, deps);
   assert.equal(await run('install'), 0);
-  const file = path.join(descriptor.skillsRoot, 'z-codebase-memory', 'SKILL.md');
+  const file = path.join(descriptor.skillsRoot, 'z-sample-skill', 'SKILL.md');
   const original = fs.readFileSync(file);
   const unrelated = path.join(descriptor.controlRoot, 'user-config.json');
   fs.writeFileSync(unrelated, 'user data');

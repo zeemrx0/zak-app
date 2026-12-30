@@ -74,7 +74,7 @@ for (const name of ["codex", "claude"]) {
         assert.equal(JSON.parse(fs.readFileSync(path.join(f.root, ".codex/hooks.json"), "utf8")).hooks.SessionStart.length, 1);
         assert.equal(fs.readFileSync(path.join(f.root, "AGENTS.md"), "utf8"), "user instructions");
       } else assert.equal(prior.hooks, undefined);
-      const rel = `${f.target.skills}/z-codebase-memory/SKILL.md`;
+      const rel = `${f.target.skills}/z-sample-skill/SKILL.md`;
       fs.unlinkSync(path.join(f.root, rel));
       assert.equal(run(f, ["--check"]).code, 2);
       assert.equal(run(f, ["--update"]).code, 0);
@@ -128,7 +128,7 @@ for (const name of ["codex", "claude"]) {
     const f = fixture(name);
     try {
       assert.equal(run(f).code, 0);
-      const rel = `${f.target.skills}/z-codebase-memory/SKILL.md`;
+      const rel = `${f.target.skills}/z-sample-skill/SKILL.md`;
       const original = fs.readFileSync(path.join(f.root, rel));
       put(f, rel, "user-owned edit");
       const removed = run(f, ["--uninstall", "--json"]);

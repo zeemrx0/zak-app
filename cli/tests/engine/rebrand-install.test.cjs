@@ -50,7 +50,7 @@ for (const target of ["codex", "claude"]) {
       assert.equal(lock.lockVersion, 3);
       assert.deepEqual(lock.kits, ["general"]);
       assert.deepEqual(Object.keys(lock.files).filter(rel => rel.endsWith("/SKILL.md")), [
-        `${skills}/z-codebase-memory/SKILL.md`,
+        `${skills}/z-sample-skill/SKILL.md`,
         `${skills}/z-ste/SKILL.md`,
         `${skills}/z-vanishing-point-calibration/SKILL.md`,
       ]);

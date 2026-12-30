@@ -5,7 +5,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { fixture } = require('./helpers/resource-picker-sandbox.cjs');
 const skill = 'general/skills/z-ste';
-const other = 'general/skills/z-codebase-memory';
+const other = 'general/skills/z-sample-skill';
 const inventory = (f, extra = ['--target', 'claude,codex']) => {
   const result = f.invoke(['--inventory', '--json', ...extra]);
   assert.equal(result.status, 0, result.stderr + result.stdout);
@@ -106,7 +106,7 @@ test('the digest changes when an item requirement changes', t => {
   const run = () => JSON.parse(spawnSync(process.execPath, [path.join(__dirname, 'helpers/ship-kit.cjs'), '--kits-root', copy,
     '--inventory', '--json', '--target', 'claude'], { cwd: f.project, env: { PATH: process.env.PATH, HOME: f.home }, encoding: 'utf8' }).stdout);
   const before = run();
-  fs.appendFileSync(path.join(copy, 'general/agents/skills/z-ste/SKILL.md'), '\nSee skill://z-codebase-memory\n');
+  fs.appendFileSync(path.join(copy, 'general/agents/skills/z-ste/SKILL.md'), '\nSee skill://z-sample-skill\n');
   const after = run();
   assert.deepEqual(after.items.find(item => item.id === skill).requires, [other]);
   assert.notEqual(after.digest, before.digest);

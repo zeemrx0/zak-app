@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { fixture } = require('./helpers/resource-picker-sandbox.cjs');
 const skill = 'general/skills/z-ste';
-const other = 'general/skills/z-codebase-memory';
+const other = 'general/skills/z-sample-skill';
 const lockPath = (f, host) => path.join(f.project, '.' + host, 'zak-lock-z-agent-kit.json');
 const readLock = (f, host) => JSON.parse(fs.readFileSync(lockPath(f, host)));
 const editLock = (f, host, change) => fs.writeFileSync(lockPath(f, host), JSON.stringify(change(readLock(f, host)), null, 2) + '\n');
@@ -22,7 +22,7 @@ test('--follow copies the source selection and records the link', t => {
   assert.equal(lock.follows, 'claude');
   assert.deepEqual(lock.selectedResources, [skill]);
   assert.ok(fs.existsSync(skillFile(f, 'codex', 'z-ste')));
-  assert.equal(fs.existsSync(skillFile(f, 'codex', 'z-codebase-memory')), false);
+  assert.equal(fs.existsSync(skillFile(f, 'codex', 'z-sample-skill')), false);
   assert.equal(readLock(f, 'claude').follows, undefined);
 });
 test('--no-follow removes the link and keeps the files', t => {

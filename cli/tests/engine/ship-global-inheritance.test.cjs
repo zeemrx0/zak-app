@@ -134,7 +134,7 @@ test("source compatibility rejects forged matching ownership hashes across all h
   for (const name of ["codex", "claude"]) {
     const ctx = setup(name);
     try {
-      const data = manifest(ctx), rel = "skills/z-codebase-memory/SKILL.md";
+      const data = manifest(ctx), rel = "skills/z-sample-skill/SKILL.md";
       const file = destination(ctx.target.rootDir, ctx.target, rel);
       const counterfeit = Buffer.from("counterfeit guidance");
       fs.writeFileSync(file, counterfeit);
@@ -155,7 +155,7 @@ test("deleted claimed global payload blocks instead of silently duplicating its 
   for (const name of ["codex", "claude"]) {
     const ctx = setup(name);
     try {
-      const file = destination(ctx.target.rootDir, ctx.target, "skills/z-codebase-memory/SKILL.md");
+      const file = destination(ctx.target.rootDir, ctx.target, "skills/z-sample-skill/SKILL.md");
       fs.unlinkSync(file);
       const before = fs.readFileSync(lock(ctx));
       assert.equal(runProject(ctx, "--update").status, 1);

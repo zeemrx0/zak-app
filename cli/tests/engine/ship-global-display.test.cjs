@@ -14,7 +14,7 @@ const source = computePayload(path.resolve("tests/engine/fixtures/kits"), ["gene
 const root = process.env.CODEX_HOME, reports = [];
 const args = { target: "codex", global: true, json: true, report: packet => reports.push(packet) };
 runHost(root, source, ["general"], "0.4.0", args);
-const keys = ["skills/z-codebase-memory/SKILL.md", "rules/z-decision-and-delegation.md"];
+const keys = ["skills/z-sample-skill/SKILL.md", "rules/z-decision-and-delegation.md"];
 const files = [path.join(process.env.HOME, ".agents", keys[0]),
   path.join(root, "z-rules", "z-decision-and-delegation.md")];
 for (const file of files) fs.appendFileSync(file, "\\nUSER EDIT\\n");

@@ -16,7 +16,7 @@ for (const host of ['codex', 'claude']) {
     assert.deepEqual(lock.selectedResources, [skill]);
     const skillPath = path.join(f.project, host === 'codex' ? '.agents' : '.' + host, 'skills/z-ste/SKILL.md');
     assert.ok(fs.existsSync(skillPath));
-    assert.equal(fs.existsSync(skillPath.replace('z-ste', 'z-codebase-memory')), false);
+    assert.equal(fs.existsSync(skillPath.replace('z-ste', 'z-sample-skill')), false);
     assert.equal(f.invoke(['--target', host, '--check', '--json']).status, 0);
     assert.equal(f.invoke(['--target', host, '--update', '--json']).status, 0);
     assert.deepEqual(fs.readFileSync(lockPath), prior);
@@ -46,7 +46,7 @@ for (const host of ['codex', 'claude']) {
     assert.equal(local.status, 0, local.stderr + local.stdout);
     const skillRoot = path.join(f.project, host === 'codex' ? '.agents' : '.' + host, 'skills');
     assert.equal(fs.existsSync(path.join(skillRoot, 'z-ste/SKILL.md')), false);
-    assert.ok(fs.existsSync(path.join(skillRoot, 'z-codebase-memory/SKILL.md')));
+    assert.ok(fs.existsSync(path.join(skillRoot, 'z-sample-skill/SKILL.md')));
     assert.deepEqual(fs.readFileSync(globalLock), before);
     const localLock = path.join(f.project, '.' + host, 'zak-lock-z-agent-kit.json');
     const localBefore = fs.readFileSync(localLock);

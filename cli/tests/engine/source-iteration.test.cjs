@@ -57,7 +57,7 @@ test('explicit JSON Claude/Codex general source iteration preserves edits and HO
     resolvingLocks();
   }
 
-  const skill = 'skills/z-codebase-memory/SKILL.md';
+  const skill = 'skills/z-sample-skill/SKILL.md';
   const edited = { claude: `.claude/${skill}`, codex: `.agents/${skill}` };
   const userBytes = {};
   for (const [name, rel] of Object.entries(edited)) {

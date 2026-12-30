@@ -41,8 +41,8 @@ test(`a run prepares before it mutates and reports completion for ${host} ${scop
   assert.equal((await run(['--check'])).code, 0);
   assert.deepEqual(fs.readFileSync(descriptor.lockPath), lock);
 
-  const rel = Object.keys(JSON.parse(lock).files).find(key => key.endsWith('z-codebase-memory/SKILL.md'));
-  const file = scope === 'global' ? path.join(descriptor.skillsRoot, 'z-codebase-memory', 'SKILL.md') : path.join(project, rel);
+  const rel = Object.keys(JSON.parse(lock).files).find(key => key.endsWith('z-sample-skill/SKILL.md'));
+  const file = scope === 'global' ? path.join(descriptor.skillsRoot, 'z-sample-skill', 'SKILL.md') : path.join(project, rel);
   const original = fs.readFileSync(file);
   fs.appendFileSync(file, '\nuser edit\n');
   const partial = await run(['--uninstall']);

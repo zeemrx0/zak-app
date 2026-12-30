@@ -29,7 +29,7 @@ test("another span's markers inside the span change its bytes, so the span stays
   assert.deepEqual(result.bytes, Buffer.from(text));
 });
 test("foreign spans and user text around the removed span stay byte-identical", () => {
-  const foreign = "<!-- codebase-memory-mcp:start -->\nkeep me\n<!-- codebase-memory-mcp:end -->\n";
+  const foreign = "<!-- other-tool:start -->\nkeep me\n<!-- other-tool:end -->\n";
   const result = strip(`intro\n${foreign}${span(NAME)}middle\n`);
   assert.equal(result.bytes.toString(), `intro\n${foreign}middle\n`);
 });

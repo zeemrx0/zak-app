@@ -18,7 +18,7 @@ for (const name of ["codex", "claude"]) {
     fs.mkdirSync(home); fs.mkdirSync(project);
     const env = { PATH: process.env.PATH, HOME: home };
     const target = globalTarget(name, env);
-    const local = path.join(project, name === "codex" ? ".agents" : "." + name, "skills/z-codebase-memory/SKILL.md");
+    const local = path.join(project, name === "codex" ? ".agents" : "." + name, "skills/z-sample-skill/SKILL.md");
     return { base, project, env, target, local };
   }
 

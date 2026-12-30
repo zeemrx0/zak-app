@@ -17,7 +17,7 @@ state.restoreSelection=(args,root)=>{
  const captured=restore(args,root);
  const result=require('node:child_process').spawnSync(process.execPath,
  ['--require',${JSON.stringify(f.preload)},${JSON.stringify(path.join(__dirname, 'helpers/ship-kit.cjs'))},'--target',${JSON.stringify(host)}],
- {cwd:root,env:{...process.env,TEST_RESOURCES:JSON.stringify(['general/skills/z-codebase-memory'])},encoding:'utf8'});
+ {cwd:root,env:{...process.env,TEST_RESOURCES:JSON.stringify(['general/skills/z-sample-skill'])},encoding:'utf8'});
  if(result.status!==0)throw new Error(result.stderr);
  const fs=require('node:fs');fs.writeFileSync(${JSON.stringify(snapshot)},fs.readFileSync(${JSON.stringify(lockPath)}));
  return captured;
@@ -27,7 +27,7 @@ state.restoreSelection=(args,root)=>{
     assert.equal(result.status, 1, result.stdout + result.stderr);
     assert.deepEqual(fs.readFileSync(lockPath), fs.readFileSync(snapshot));
     const skillRoot = path.join(f.project, host === 'codex' ? '.agents' : '.' + host, 'skills');
-    assert.ok(fs.existsSync(path.join(skillRoot, 'z-codebase-memory/SKILL.md')));
+    assert.ok(fs.existsSync(path.join(skillRoot, 'z-sample-skill/SKILL.md')));
     assert.equal(fs.existsSync(path.join(skillRoot, 'z-ste/SKILL.md')), false);
   });
 }
